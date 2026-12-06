@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+import csv
+import io
+import json
+
+import pytest
+
+from ai.models import (
+    Alert,
+    EvalSample,
+    MetricResult,
+    RunRecord,
+    SampleResult,
+    TargetResult,
+    TargetTrace,
+)
+from ai.reporting import (
+    compare_runs,
+    export_badcases,
+    render_comparison_html,
+    render_comparison_markdown,
+    render_html,
+    render_markdown,
+    render_metrics_csv,
+    render_samples_csv,
+)
+from ai.summary import MetricMeta, build_summary
+
+
+def _result(
+    sample_id: str,
+    passed: bool,
+    *,
+    output: str | None = None,
+    score: float | None = None,
+    status: str = "success",
+    metric: str = "answer",
+) -> SampleResult:
+    metric_result = MetricResult(
+        evaluator="contains",
+        metric=metric,
+        score=(1.0 if passed else 0.0) if score is None else score,
+        passed=passed,
+        reason="pass" if passed else "missing expected fragment",
+        details={"k": "v"},
+    )
+    return SampleResult(
+        sample=EvalSample(id=sample_id, input=f"input-{sample_id}", expected="expected"),
+        target=TargetResult(
+            sample_id=sample_id,
+            output=output if output is not None else ("expected" if passed else "wrong"),
+            status=status,  # type: ignore[arg-type]
+            error="boom" if status == "error" else None,
+            latency_ms=5.0,
+            total_tokens=3,
+            cost_usd=0.001,
+            trace=TargetTrace(final_answer="expected" if passed else "wrong"),
+            attempts=1,
+        ),
+        metrics=[metric_result] if status == "success" else [],
+        passed=passed,
+    )
+
+
+def _run(run_id: str, results: list[SampleResult]) -> RunRecord:
+    summary = build_summary(
+        results,
+        [MetricMeta(metric="answer", evaluator="contains")],
+        thresholds={"answer": 1.0},
+        started_at=100.0,
+        finished_at=101.0,
+    )
+    return RunRecord(
+        id=run_id,
+        task_name="report-task",
+        target_name="target-x",
+        status="completed",
+        started_at=100.0,
+        finished_at=101.0,
+        config={},
+        summary=summary,
+    )
+
+
+def test_render_markdown_includes_metrics_failures_and_alerts() -> None:
+    results = [_result("s1", True), _result("s2", False)]
+    run = _run("run-1", results)
+    markdown = render_markdown(run, results)
+    assert "# AI Evaluation Report: report-task" in markdown
+    assert "run-1" in markdown
+    assert "answer" in markdown
+    assert "s2" in markdown
+    assert "ALERT" not in markdown  # alert section is sentence case
+    assert "Alerts" in markdown
+    assert "50.00%" in markdown
+
+
+def test_render_html_escapes_model_output() -> None:
+    malicious = _result("s1", False, output="<script>alert(1)</script>")
+    run = _run("run-1", [malicious])
+    rendered = render_html(run, [malicious])
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered
+    assert "<script>alert(1)</script>" not in rendered
+    assert "<!doctype html>" in rendered
+    assert "report-task" in rendered
+
+
+def test_render_html_without_summary() -> None:
+    run = RunRecord(id="r", task_name="t", target_name="x")
+    html = render_html(run, [])
+    assert "No summary" in html
+
+
+def test_csv_exports() -> None:
+    results = [_result("s1", True), _result("s2", False)]
+    samples_csv = render_samples_csv(results)
+    rows = list(csv.DictReader(io.StringIO(samples_csv)))
+    assert len(rows) == 2
+    assert rows[0]["sample_id"] == "s1"
+    assert rows[0]["passed"] == "yes"
+    assert rows[1]["passed"] == "no"
+    assert "answer=0.0000:fail" in rows[1]["metrics"]
+
+    metrics_csv = render_metrics_csv(results)
+    metric_rows = list(csv.DictReader(io.StringIO(metrics_csv)))
+    assert len(metric_rows) == 2
+    assert metric_rows[0]["metric"] == "answer"
+    assert json.loads(metric_rows[0]["details"]) == {"k": "v"}
+
+
+def test_badcase_export_filters_and_limits() -> None:
+    results = [
+        _result("s1", True),
+        _result("s2", False),
+        _result("s3", False, status="error"),
+    ]
+    lines = export_badcases(results).strip().splitlines()
+    assert len(lines) == 2
+    records = [json.loads(line) for line in lines]
+    assert [record["id"] for record in records] == ["s2", "s3"]
+    assert records[1]["status"] == "error"
+    assert records[0]["failed_metrics"] == ["answer"]
+    assert "trace" in records[0]
+
+    limited = export_badcases(results, limit=1).strip().splitlines()
+    assert len(limited) == 1
+    all_rows = export_badcases(results, include_passed=True).strip().splitlines()
+    assert len(all_rows) == 3
+
+
+def test_compare_runs_classifies_changes() -> None:
+    baseline_results = [
+        _result("s1", True),
+        _result("s2", False),
+        _result("s4", False),
+    ]
+    candidate_results = [
+        _result("s1", False),  # regressed
+        _result("s2", True, output="<script>alert(2)</script>"),   # improved
+        _result("s3", True),   # added
+    ]
+    baseline = _run("base", baseline_results)
+    candidate = _run("cand", candidate_results)
+    comparison = compare_runs(baseline, baseline_results, candidate, candidate_results)
+    assert comparison["summary"]["regressed_count"] == 1
+    assert comparison["summary"]["improved_count"] == 1
+    assert comparison["summary"]["added_count"] == 1
+    assert comparison["summary"]["removed_count"] == 1
+    assert comparison["regressed"][0]["sample_id"] == "s1"
+    assert comparison["improved"][0]["sample_id"] == "s2"
+    assert comparison["metrics"][0]["pass_rate_delta"] == pytest.approx(1 / 3)
+    assert comparison["summary"]["verdict"] == "neutral"
+
+    markdown = render_comparison_markdown(comparison)
+    assert "Regressed samples" in markdown
+    assert "Improved samples" in markdown
+    assert "s1" in markdown
+
+    html_report = render_comparison_html(comparison)
+    assert "A/B Comparison" in html_report
+    assert "Regressed samples" in html_report
+    assert "&lt;script&gt;alert(2)&lt;/script&gt;" in html_report
+    assert "<script>alert(2)</script>" not in html_report
+
+
+def test_compare_metric_deltas() -> None:
+    baseline_results = [_result("s1", True, score=1.0), _result("s2", True, score=1.0)]
+    candidate_results = [_result("s1", True, score=0.5), _result("s2", False, score=0.2)]
+    comparison = compare_runs(
+        _run("base", baseline_results),
+        baseline_results,
+        _run("cand", candidate_results),
+        candidate_results,
+    )
+    metric = comparison["metrics"][0]
+    assert metric["baseline_pass_rate"] == 1.0
+    assert metric["candidate_pass_rate"] == 0.5
+    assert metric["pass_rate_delta"] == -0.5
+    assert metric["mean_score_delta"] == -0.65
+    assert comparison["regressed"][0]["sample_id"] == "s2"
+
+
+def test_markdown_handles_no_failures() -> None:
+    results = [_result("s1", True)]
+    run = _run("run-1", results)
+    markdown = render_markdown(run, results)
+    assert "All samples passed." in markdown

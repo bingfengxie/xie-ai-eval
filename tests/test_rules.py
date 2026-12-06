@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+import pytest
+
+from ai.config import EvaluatorConfig
+from ai.errors import ConfigError, EvaluatorError
+from ai.evaluators.base import extract_json
+from ai.evaluators.rules import (
+    ContainsEvaluator,
+    ExactMatchEvaluator,
+    JSONSchemaEvaluator,
+    NumericEvaluator,
+    RegexEvaluator,
+    RetrievalHitEvaluator,
+    ToolCallEvaluator,
+)
+from ai.models import RetrievedDoc, ToolCallRecord
+from tests.support import make_context
+
+
+async def test_exact_match_normalizes_case_and_whitespace() -> None:
+    config = EvaluatorConfig(type="exact_match")
+    evaluator = ExactMatchEvaluator(config)
+    context = make_context(output="  PARIS  ", expected="paris", config=config)
+    metric = await evaluator.evaluate(context)
+    assert metric.passed is True
+    assert metric.score == 1.0
+
+
+async def test_exact_match_accepts_alternatives_and_case_sensitive() -> None:
+    config = EvaluatorConfig(type="exact_match", params={"case_sensitive": True})
+    evaluator = ExactMatchEvaluator(config)
+    context = make_context(output="Berlin", expected=["Paris", "Berlin"], config=config)
+    assert (await evaluator.evaluate(context)).passed is True
+    context = make_context(output="berlin", expected=["Berlin"], config=config)
+    assert (await evaluator.evaluate(context)).passed is False
+
+
+async def test_exact_match_without_expected_fails() -> None:
+    config = EvaluatorConfig(type="exact_match")
+    metric = await ExactMatchEvaluator(config).evaluate(
+        make_context(output="x", expected=None, config=config)
+    )
+    assert metric.score == 0.0
+    assert "no expected" in metric.reason
+
+
+async def test_contains_all_and_any() -> None:
+    all_config = EvaluatorConfig(type="contains", params={"mode": "all"})
+    metric = await ContainsEvaluator(all_config).evaluate(
+        make_context(output="Paris is in France", expected=["Paris", "France"], config=all_config)
+    )
+    assert metric.passed is True
+    assert metric.score == 1.0
+
+    partial = await ContainsEvaluator(all_config).evaluate(
+        make_context(output="Paris", expected=["Paris", "France"], config=all_config)
+    )
+    assert partial.passed is False
+    assert partial.score == 0.5
+    assert partial.details["missing"] == ["France"]
+
+    any_config = EvaluatorConfig(type="contains", params={"mode": "any"})
+    any_metric = await ContainsEvaluator(any_config).evaluate(
+        make_context(output="Paris", expected=["Paris", "France"], config=any_config)
+    )
+    assert any_metric.passed is True
+
+
+async def test_contains_case_sensitivity() -> None:
+    config = EvaluatorConfig(type="contains", params={"case_sensitive": True})
+    metric = await ContainsEvaluator(config).evaluate(
+        make_context(output="paris", expected="Paris", config=config)
+    )
+    assert metric.passed is False
+
+
+async def test_regex_match_and_config_errors() -> None:
+    config = EvaluatorConfig(type="regex", params={"pattern": r"\d{3}-\d{4}"})
+    metric = await RegexEvaluator(config).evaluate(
+        make_context(output="call 555-1234", config=config)
+    )
+    assert metric.passed is True
+    assert metric.details["match"] == "555-1234"
+
+    with pytest.raises(ConfigError, match="pattern"):
+        RegexEvaluator(EvaluatorConfig(type="regex"))
+    with pytest.raises(ConfigError, match="invalid regex"):
+        RegexEvaluator(EvaluatorConfig(type="regex", params={"pattern": "["}))
+
+
+async def test_json_schema_from_fenced_output() -> None:
+    schema = {
+        "type": "object",
+        "required": ["name", "age"],
+        "properties": {"name": {"type": "string"}, "age": {"type": "integer"}},
+    }
+    config = EvaluatorConfig(type="json_schema", params={"schema": schema})
+    evaluator = JSONSchemaEvaluator(config)
+    metric = await evaluator.evaluate(
+        make_context(output='```json\n{"name": "Ada", "age": 36}\n```', config=config)
+    )
+    assert metric.passed is True
+    assert metric.details["parsed"]["name"] == "Ada"
+
+
+async def test_json_schema_invalid_and_unparseable() -> None:
+    schema = {"type": "object", "required": ["name"]}
+    config = EvaluatorConfig(type="json_schema", params={"schema": schema})
+    evaluator = JSONSchemaEvaluator(config)
+    invalid = await evaluator.evaluate(make_context(output='{"age": 2}', config=config))
+    assert invalid.passed is False
+    assert "name" in invalid.reason
+
+    unparseable = await evaluator.evaluate(make_context(output="not json", config=config))
+    assert unparseable.passed is False
+    assert "not JSON" in unparseable.reason
+
+
+def test_json_schema_invalid_schema_config() -> None:
+    with pytest.raises(ConfigError, match="invalid JSON schema"):
+        JSONSchemaEvaluator(
+            EvaluatorConfig(type="json_schema", params={"schema": {"type": "nope"}})
+        )
+
+
+async def test_tool_call_all_pass_missing_and_arguments() -> None:
+    config = EvaluatorConfig(
+        type="tool_call",
+        params={"expected_tools": ["calculator"], "expected_arguments": {"calculator": {"expression": "2+2"}}},
+    )
+    evaluator = ToolCallEvaluator(config)
+    calls = [ToolCallRecord(name="calculator", arguments={"expression": "2+2"}, output="4")]
+    metric = await evaluator.evaluate(
+        make_context(output="4", tool_calls=calls, config=config)
+    )
+    assert metric.passed is True
+    assert metric.score == 1.0
+
+    wrong_args = [ToolCallRecord(name="calculator", arguments={"expression": "3+3"}, output="6")]
+    metric = await evaluator.evaluate(
+        make_context(output="6", tool_calls=wrong_args, config=config)
+    )
+    assert metric.passed is False
+
+    missing = await evaluator.evaluate(make_context(output="4", tool_calls=[], config=config))
+    assert missing.passed is False
+    assert missing.details["missing"] == ["calculator"]
+
+
+async def test_tool_call_sequence_and_failed_calls() -> None:
+    config = EvaluatorConfig(type="tool_call", params={"expected_tools": ["a", "b"], "mode": "sequence"})
+    evaluator = ToolCallEvaluator(config)
+    ordered = [
+        ToolCallRecord(name="a"),
+        ToolCallRecord(name="x"),
+        ToolCallRecord(name="b"),
+    ]
+    assert (await evaluator.evaluate(make_context(tool_calls=ordered, config=config))).passed is True
+
+    out_of_order = [ToolCallRecord(name="b"), ToolCallRecord(name="a")]
+    assert (await evaluator.evaluate(make_context(tool_calls=out_of_order, config=config))).passed is False
+
+    failed_call = [ToolCallRecord(name="a", error="bad"), ToolCallRecord(name="b")]
+    assert (await evaluator.evaluate(make_context(tool_calls=failed_call, config=config))).passed is False
+
+
+async def test_tool_call_no_expected_passes() -> None:
+    config = EvaluatorConfig(type="tool_call")
+    metric = await ToolCallEvaluator(config).evaluate(make_context(output="x", config=config))
+    assert metric.passed is True
+    assert metric.score == 1.0
+
+
+async def test_retrieval_hit_recall_and_k() -> None:
+    config = EvaluatorConfig(
+        type="retrieval_hit",
+        params={"expected_doc_ids": ["d1", "d2"], "k": 2},
+        threshold=0.5,
+    )
+    evaluator = RetrievalHitEvaluator(config)
+    docs = [
+        RetrievedDoc(id="d1", text="one"),
+        RetrievedDoc(id="d3", text="three"),
+        RetrievedDoc(id="d2", text="two"),
+    ]
+    context = make_context(
+        output="x", retrieved=docs, metadata={"expected_doc_ids": ["d1", "d2"]}, config=config
+    )
+    metric = await evaluator.evaluate(context)
+    assert metric.score == 0.5
+    assert metric.passed is True
+    assert metric.details["hits"] == ["d1"]
+
+    config.params["k"] = 3
+    metric = await evaluator.evaluate(context)
+    assert metric.score == 1.0
+
+
+async def test_retrieval_hit_uses_metadata_and_requires_expected() -> None:
+    config = EvaluatorConfig(type="retrieval_hit")
+    evaluator = RetrievalHitEvaluator(config)
+    metric = await evaluator.evaluate(make_context(output="x", config=config))
+    assert metric.score == 0.0
+    assert "expected_doc_ids" in metric.reason
+
+    metadata_context = make_context(
+        output="x",
+        retrieved=[RetrievedDoc(id="d1", text="one")],
+        metadata={"expected_doc_ids": ["d1"]},
+        config=config,
+    )
+    assert (await evaluator.evaluate(metadata_context)).passed is True
+
+
+async def test_numeric_tolerance() -> None:
+    config = EvaluatorConfig(type="numeric", params={"tolerance": 0.01})
+    evaluator = NumericEvaluator(config)
+    metric = await evaluator.evaluate(
+        make_context(output="the result is 3.14159", expected=3.14, config=config)
+    )
+    assert metric.passed is True
+    metric = await evaluator.evaluate(make_context(output="result 4", expected=3.14, config=config))
+    assert metric.passed is False
+    metric = await evaluator.evaluate(make_context(output="4", expected="not-a-number", config=config))
+    assert metric.score == 0.0
+
+
+def test_extract_json_from_prose_and_fence() -> None:
+    assert extract_json('pre {"a": 1} post') == {"a": 1}
+    assert extract_json('```json\n{"b": [1, 2]}\n```') == {"b": [1, 2]}
+    assert extract_json("[1, 2, 3]") == [1, 2, 3]
+    with pytest.raises(EvaluatorError):
+        extract_json("no json here")

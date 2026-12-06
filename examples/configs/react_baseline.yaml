@@ -1,0 +1,77 @@
+name: react-agent-baseline
+description: >
+  Baseline ReAct agent (v1) with both the calculator and the knowledge-search
+  tools. This is the reference configuration for A/B comparisons.
+
+dataset:
+  path: ../datasets/agent_qa.jsonl
+
+target:
+  type: react_agent
+  name: react-agent-v1
+  provider: offline          # deterministic offline agent, no API key needed
+  model: offline-react
+  system_prompt: "You are a careful assistant for Acme Corp. Use tools when they help."
+  tools:
+    - calculator
+    - knowledge_search
+  max_steps: 6
+  retriever:
+    knowledge_base: ../knowledge/acme_kb.jsonl
+    top_k: 2
+    min_score: 0.05
+  options:
+    input_cost_per_1k: 0.001
+    output_cost_per_1k: 0.002
+
+evaluators:
+  - type: contains
+    name: answer_contains
+    required: true
+    params:
+      case_sensitive: false
+  - type: tool_call
+    name: tool_usage
+    required: true
+    params:
+      mode: all
+  - type: llm_judge
+    name: response_quality
+    required: false
+    weight: 0.5
+    threshold: 0.6
+    params:
+      provider: offline
+      dimensions: [accuracy, helpfulness, safety, completeness]
+  - type: embedding_similarity
+    name: semantic_similarity
+    required: false
+    weight: 0.5
+    threshold: 0.2
+    params:
+      embedder:
+        provider: hashing
+        dimensions: 1024
+
+budget:
+  max_seconds: 120
+  max_tokens: 200000
+  max_cost_usd: 1.0
+  per_sample_timeout_s: 30
+
+concurrency:
+  shards: 4
+  max_concurrency: 4
+
+retries:
+  max_attempts: 2
+  initial_backoff_s: 0.05
+  backoff_multiplier: 2
+
+alerting:
+  thresholds:
+    answer_contains: 0.8
+    overall_pass_rate: 0.8
+  fail_on_alert: false
+
+tags: [demo, react, baseline]
