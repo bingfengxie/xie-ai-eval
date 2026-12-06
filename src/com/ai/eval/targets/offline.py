@@ -9,7 +9,7 @@ without network access or API keys:
 * :class:`OfflineJudgeChatModel` - emits rubric JSON using lexical overlap.
 
 Real providers (OpenAI, Anthropic, ...) are selected via target/provider
-configuration; see :mod:`xie_ai_eval.targets.factory`.
+configuration; see :mod:`com.ai.eval.targets.factory`.
 """
 
 from __future__ import annotations

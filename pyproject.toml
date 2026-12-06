@@ -23,10 +23,10 @@ openai = ["langchain-openai>=0.2"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
 
 [project.scripts]
-xie-eval = "xie_ai_eval.cli:main"
+xie-eval = "com.ai.eval.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/xie_ai_eval"]
+packages = ["src/com.ai.eval"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

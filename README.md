@@ -173,7 +173,7 @@ Target (model / rag / react_agent) ──► TargetResult + Trace
 目录结构：
 
 ```text
-src/xie_ai_eval/
+src/com.ai.eval/
 ├── config.py            # 配置模型、加载、环境变量、脱敏
 ├── datasets.py          # JSONL/JSON/YAML 评测集
 ├── models.py            # Sample / TargetResult / Trace / Metric / Run
@@ -234,8 +234,8 @@ uv run xie-eval run -c your_task.yaml
 
 ```python
 import asyncio
-from xie_ai_eval.config import load_task_config
-from xie_ai_eval.service import EvalPlatform
+from com.ai.eval.config import load_task_config
+from com.ai.eval.service import EvalPlatform
 
 config = load_task_config("examples/configs/react_baseline.yaml")
 with EvalPlatform(".xie-eval/eval.db") as platform:
