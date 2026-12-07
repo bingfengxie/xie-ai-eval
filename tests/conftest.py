@@ -13,9 +13,21 @@ def kb_path(tmp_path: Path) -> Path:
     return write_jsonl(
         path,
         [
-            {"id": "doc-paris", "title": "France capital", "text": "Paris is the capital of France."},
-            {"id": "doc-founder", "title": "Acme founder", "text": "Acme Corp was founded by Jane Doe."},
-            {"id": "doc-hq", "title": "Acme HQ", "text": "Acme Corp is headquartered in Berlin."},
+            {
+                "id": "doc-paris",
+                "title": "France capital",
+                "text": "Paris is the capital of France.",
+            },
+            {
+                "id": "doc-founder",
+                "title": "Acme founder",
+                "text": "Acme Corp was founded by Jane Doe.",
+            },
+            {
+                "id": "doc-hq",
+                "title": "Acme HQ",
+                "text": "Acme Corp is headquartered in Berlin.",
+            },
         ],
     )
 

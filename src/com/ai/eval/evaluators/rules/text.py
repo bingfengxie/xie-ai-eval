@@ -1,0 +1,132 @@
+"""Text matching evaluators: exact match, contains and regex."""
+
+from __future__ import annotations
+
+import re
+
+from ...config import EvaluatorConfig
+from ...domain import MetricResult
+from ...errors import ConfigError
+from ..base import BaseEvaluator, EvalContext
+from ..utils import normalize_text
+
+
+class ExactMatchEvaluator(BaseEvaluator):
+    type = "exact_match"
+
+    async def evaluate(self, context: EvalContext) -> MetricResult:
+        expected = context.expected
+        if expected is None:
+            return self.result(0.0, "sample has no expected value")
+        alternatives = expected if isinstance(expected, list) else [expected]
+        params = self.config.params
+        candidates = [
+            normalize_text(
+                item,
+                case_sensitive=bool(params.get("case_sensitive", False)),
+                collapse_whitespace=bool(params.get("collapse_whitespace", True)),
+                strip_punctuation=bool(params.get("strip_punctuation", False)),
+            )
+            for item in alternatives
+        ]
+        actual = normalize_text(
+            context.result.output,
+            case_sensitive=bool(params.get("case_sensitive", False)),
+            collapse_whitespace=bool(params.get("collapse_whitespace", True)),
+            strip_punctuation=bool(params.get("strip_punctuation", False)),
+        )
+        passed = actual in candidates
+        return self.result(
+            1.0 if passed else 0.0,
+            "exact match"
+            if passed
+            else f"expected one of {candidates}, got {actual!r}",
+            details={"expected": candidates, "actual": actual},
+            passed=passed,
+        )
+
+
+class ContainsEvaluator(BaseEvaluator):
+    type = "contains"
+
+    async def evaluate(self, context: EvalContext) -> MetricResult:
+        expected = context.expected
+        if expected is None:
+            return self.result(0.0, "sample has no expected value")
+        values = expected if isinstance(expected, list) else [expected]
+        values = [item for item in values if str(item).strip()]
+        if not values:
+            return self.result(0.0, "expected value is empty")
+
+        params = self.config.params
+        mode = str(params.get("mode", "all")).lower()
+        if mode not in {"all", "any"}:
+            raise ConfigError("contains.params.mode must be 'all' or 'any'")
+        case_sensitive = bool(params.get("case_sensitive", False))
+
+        actual = normalize_text(context.result.output, case_sensitive=case_sensitive)
+        matches = [
+            normalize_text(item, case_sensitive=case_sensitive) in actual
+            for item in values
+        ]
+        matched = sum(matches)
+        missing = [str(item) for item, ok in zip(values, matches) if not ok]
+        if mode == "any":
+            score = 1.0 if matched else 0.0
+            passed = matched > 0
+            reason = (
+                "at least one expected fragment found"
+                if passed
+                else "no expected fragment found"
+            )
+        else:
+            score = matched / len(values)
+            passed = matched == len(values)
+            reason = (
+                "all expected fragments found"
+                if passed
+                else f"missing fragments: {missing}"
+            )
+        return self.result(
+            score,
+            reason,
+            details={
+                "expected": values,
+                "matched": matched,
+                "missing": missing,
+                "mode": mode,
+            },
+            passed=passed,
+        )
+
+
+class RegexEvaluator(BaseEvaluator):
+    type = "regex"
+
+    def __init__(self, config: EvaluatorConfig) -> None:
+        super().__init__(config)
+        pattern = config.params.get("pattern")
+        if not isinstance(pattern, str) or not pattern:
+            raise ConfigError("regex evaluator requires params.pattern")
+        flags = 0
+        for flag_name in config.params.get("flags", []):
+            flag = getattr(re, str(flag_name).upper(), None)
+            if flag is None:
+                raise ConfigError(f"unknown regex flag {flag_name!r}")
+            flags |= flag
+        try:
+            self._regex = re.compile(pattern, flags)
+        except re.error as exc:
+            raise ConfigError(f"invalid regex pattern: {exc}") from exc
+
+    async def evaluate(self, context: EvalContext) -> MetricResult:
+        match = self._regex.search(context.result.output or "")
+        return self.result(
+            1.0 if match else 0.0,
+            "pattern matched" if match else "pattern not found",
+            details={
+                "pattern": self._regex.pattern,
+                "match": match.group(0) if match else None,
+            },
+            passed=bool(match),
+        )

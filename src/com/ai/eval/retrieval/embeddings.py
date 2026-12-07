@@ -15,7 +15,7 @@ import re
 import unicodedata
 from typing import Any, Protocol, runtime_checkable
 
-from .errors import ConfigError
+from ..errors import ConfigError
 
 _WORD_RE = re.compile(r"[a-z0-9]+|[一-鿿]")
 
@@ -34,7 +34,9 @@ def _hash_index(token: str, dimensions: int) -> int:
 
 def _tokenize(text: str) -> list[tuple[str, float]]:
     normalized = unicodedata.normalize("NFKC", text or "").lower()
-    tokens: list[tuple[str, float]] = [(word, 1.0) for word in _WORD_RE.findall(normalized)]
+    tokens: list[tuple[str, float]] = [
+        (word, 1.0) for word in _WORD_RE.findall(normalized)
+    ]
 
     compact = re.sub(r"\s+", " ", normalized).strip()
     for size in (2, 3):

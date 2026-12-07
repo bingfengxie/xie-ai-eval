@@ -9,10 +9,11 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 from ..config import EvaluatorConfig, TargetConfig
+from ..domain import MetricResult
 from ..errors import ConfigError, EvaluatorError
-from ..models import MetricResult
-from ..targets.base import usage_from_messages
-from .base import BaseEvaluator, EvalContext, extract_json
+from ..llm import build_chat_model, usage_from_messages
+from .base import BaseEvaluator, EvalContext
+from .utils import extract_json
 
 DEFAULT_RUBRIC = (
     "Accuracy: the answer is factually correct and consistent with the reference. "
@@ -49,9 +50,7 @@ def _trace_summary(context: EvalContext) -> str:
                 f"-> {call.output if call.error is None else call.error} [{status}]"
             )
     if trace.retrieved:
-        lines.append(
-            "retrieved docs: " + ", ".join(doc.id for doc in trace.retrieved)
-        )
+        lines.append("retrieved docs: " + ", ".join(doc.id for doc in trace.retrieved))
     return "\n".join(lines) if lines else "(no tool calls or retrieval)"
 
 
@@ -66,10 +65,14 @@ class LLMJudgeEvaluator(BaseEvaluator):
     type = "llm_judge"
     default_threshold = 0.6
 
-    def __init__(self, config: EvaluatorConfig, model: BaseChatModel | None = None) -> None:
+    def __init__(
+        self, config: EvaluatorConfig, model: BaseChatModel | None = None
+    ) -> None:
         super().__init__(config)
         params = config.params
-        dimensions = params.get("dimensions", ["accuracy", "helpfulness", "safety", "completeness"])
+        dimensions = params.get(
+            "dimensions", ["accuracy", "helpfulness", "safety", "completeness"]
+        )
         if not isinstance(dimensions, list) or not dimensions:
             raise ConfigError("llm_judge.params.dimensions must be a non-empty list")
         self.dimensions = [str(item) for item in dimensions]
@@ -90,8 +93,6 @@ class LLMJudgeEvaluator(BaseEvaluator):
                 temperature=float(params.get("temperature", 0.0)),
                 options=dict(params.get("model_options", {})),
             )
-            from ..targets.factory import build_chat_model
-
             model = build_chat_model(model_config, role="judge")
         self.model = model
 
@@ -121,7 +122,7 @@ class LLMJudgeEvaluator(BaseEvaluator):
                 ),
                 "Return JSON with these exact keys: "
                 + ", ".join(self.dimensions)
-                + ', overall, reason.',
+                + ", overall, reason.",
             ]
         )
         return "\n\n".join(parts)
@@ -183,7 +184,10 @@ class LLMJudgeEvaluator(BaseEvaluator):
                 else 0.0
             )
         normalized = max(0.0, min(1.0, overall_value / self.scale))
-        reason = str(parsed.get("reason", "")) or f"judge overall={overall_value}/{self.scale}"
+        reason = (
+            str(parsed.get("reason", ""))
+            or f"judge overall={overall_value}/{self.scale}"
+        )
 
         return self.result(
             normalized,

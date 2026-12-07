@@ -2,19 +2,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ai.models import (
+from com.ai.eval.domain import (
     Alert,
     EvalSample,
     MetricResult,
+    RetrievedDoc,
     RunRecord,
-    RunSummary,
     SampleResult,
     TargetResult,
     TargetTrace,
-    RetrievedDoc,
 )
-from ai.storage import SQLiteStore
-from ai.summary import build_summary
+from com.ai.eval.reporting import build_summary
+from com.ai.eval.storage import SQLiteStore
 
 
 def _sample_result(sample_id: str = "s1", passed: bool = True) -> SampleResult:
@@ -50,7 +49,9 @@ def _sample_result(sample_id: str = "s1", passed: bool = True) -> SampleResult:
     return SampleResult(sample=sample, target=target, metrics=metrics, passed=passed)
 
 
-def _run(run_id: str, results: list[SampleResult], *, started_at: float = 100.0) -> RunRecord:
+def _run(
+    run_id: str, results: list[SampleResult], *, started_at: float = 100.0
+) -> RunRecord:
     summary = build_summary(
         results,
         [],
@@ -90,7 +91,10 @@ def test_save_and_load_run_with_samples_and_metrics(tmp_path: Path) -> None:
         assert result.sample.metadata == {"tag": "x"}
         assert result.target.attempts == 2
         assert result.target.trace.retrieved[0].id == "d1"
-        assert [metric.metric for metric in result.metrics] == ["answer_contains", "quality"]
+        assert [metric.metric for metric in result.metrics] == [
+            "answer_contains",
+            "quality",
+        ]
         assert result.metrics[0].details == {"nested": {"x": 1}}
         assert result.passed is True
 
@@ -102,15 +106,21 @@ def test_save_and_load_run_with_samples_and_metrics(tmp_path: Path) -> None:
 
 def test_list_runs_newest_first(tmp_path: Path) -> None:
     with SQLiteStore(tmp_path / "eval.db") as store:
-        store.save_run(_run("old", [_sample_result()], started_at=100.0), [_sample_result()])
-        store.save_run(_run("new", [_sample_result()], started_at=200.0), [_sample_result()])
+        store.save_run(
+            _run("old", [_sample_result()], started_at=100.0), [_sample_result()]
+        )
+        store.save_run(
+            _run("new", [_sample_result()], started_at=200.0), [_sample_result()]
+        )
         runs = store.list_runs()
         assert [run.id for run in runs] == ["new", "old"]
 
 
 def test_upsert_run_updates_status(tmp_path: Path) -> None:
     with SQLiteStore(tmp_path / "eval.db") as store:
-        run = RunRecord(id="run-1", task_name="t", target_name="x", status="running", started_at=1.0)
+        run = RunRecord(
+            id="run-1", task_name="t", target_name="x", status="running", started_at=1.0
+        )
         store.upsert_run(run)
         assert store.get_run("run-1").status == "running"  # type: ignore[union-attr]
         run.status = "completed"

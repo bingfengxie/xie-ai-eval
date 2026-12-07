@@ -9,24 +9,23 @@ without network access or API keys:
 * :class:`OfflineJudgeChatModel` - emits rubric JSON using lexical overlap.
 
 Real providers (OpenAI, Anthropic, ...) are selected via target/provider
-configuration; see :mod:`com.ai.eval.targets.factory`.
+configuration; see :mod:`com.ai.eval.llm.providers`.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
-from .base import estimate_tokens
+from .usage import estimate_tokens
 
-_MATH_RE = re.compile(
-    r"(-?\d+(?:\.\d+)?(?:\s*(?:\*\*|[+\-*/×÷])\s*-?\d+(?:\.\d+)?)+)"
-)
+_MATH_RE = re.compile(r"(-?\d+(?:\.\d+)?(?:\s*(?:\*\*|[+\-*/×÷])\s*-?\d+(?:\.\d+)?)+)")
 _TOOLS_RE = re.compile(r"Available tools:\s*(.+)")
 
 
@@ -55,7 +54,9 @@ class _OfflineModel(BaseChatModel):
     def _llm_type(self) -> str:
         return "xie-eval-offline"
 
-    def _respond(self, messages: Sequence[BaseMessage]) -> str:  # pragma: no cover - abstract
+    def _respond(
+        self, messages: Sequence[BaseMessage]
+    ) -> str:  # pragma: no cover - abstract
         raise NotImplementedError
 
     def _generate(
@@ -74,7 +75,11 @@ class OfflineReActChatModel(_OfflineModel):
     """Scripted ReAct responder: one tool call, then a final answer."""
 
     def _respond(self, messages: Sequence[BaseMessage]) -> str:
-        system_text = _content(messages[0]) if messages and isinstance(messages[0], SystemMessage) else ""
+        system_text = (
+            _content(messages[0])
+            if messages and isinstance(messages[0], SystemMessage)
+            else ""
+        )
         humans = [message for message in messages if isinstance(message, HumanMessage)]
         if not humans:
             return "Thought: Nothing to answer.\nFinal Answer: I don't know."
@@ -145,10 +150,20 @@ class OfflineJudgeChatModel(_OfflineModel):
         candidate = _extract_block(prompt, "Candidate answer:", "Execution trace:")
         dims = _extract_dimensions(prompt)
 
-        ref_tokens = {token for token in re.findall(r"[a-z0-9]+", reference.lower()) if len(token) > 1}
-        cand_tokens = {token for token in re.findall(r"[a-z0-9]+", candidate.lower()) if len(token) > 1}
+        ref_tokens = {
+            token
+            for token in re.findall(r"[a-z0-9]+", reference.lower())
+            if len(token) > 1
+        }
+        cand_tokens = {
+            token
+            for token in re.findall(r"[a-z0-9]+", candidate.lower())
+            if len(token) > 1
+        }
         if reference.strip():
-            ratio = len(ref_tokens & cand_tokens) / len(ref_tokens) if ref_tokens else 0.0
+            ratio = (
+                len(ref_tokens & cand_tokens) / len(ref_tokens) if ref_tokens else 0.0
+            )
             if ratio >= 0.999:
                 base = 5
             elif ratio >= 0.8:
@@ -200,7 +215,9 @@ def _extract_block(text: str, start_marker: str, end_marker: str) -> str:
 def _extract_dimensions(prompt: str) -> list[str]:
     match = re.search(r"Dimensions:\s*([a-z0-9_, -]+)", prompt, re.IGNORECASE)
     if match:
-        dims = [item.strip().lower().replace(" ", "_") for item in match.group(1).split(",")]
+        dims = [
+            item.strip().lower().replace(" ", "_") for item in match.group(1).split(",")
+        ]
         dims = [dim for dim in dims if dim]
         if dims:
             return dims

@@ -18,11 +18,12 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langchain_core.tools import BaseTool
 
 from ..config import TargetConfig
-from ..models import EvalSample, TargetResult, TargetTrace, ToolCallRecord
-from .base import BaseTarget, Usage, compute_cost, truncate, usage_from_messages
-from .direct import format_context
-from .knowledge import build_knowledge_base
-from .tools import build_tools
+from ..domain import EvalSample, TargetResult, TargetTrace, ToolCallRecord
+from ..llm import Usage, build_chat_model, compute_cost, usage_from_messages
+from ..retrieval import build_knowledge_base
+from ..tools import build_tools
+from .base import BaseTarget
+from .prompting import format_context, message_dicts, truncate
 
 REACT_SYSTEM_TEMPLATE = """{persona}
 
@@ -111,14 +112,6 @@ def _tool_details(tools: list[BaseTool]) -> str:
     return "\n".join(details)
 
 
-def _message_dicts(messages: list[BaseMessage]) -> list[dict[str, str]]:
-    role_map = {"system": "system", "human": "user", "ai": "assistant"}
-    return [
-        {"role": role_map.get(message.type, message.type), "content": str(message.content)}
-        for message in messages
-    ]
-
-
 class ReActAgentTarget(BaseTarget):
     """Reference ReAct agent implemented with LangChain primitives."""
 
@@ -140,14 +133,12 @@ class ReActAgentTarget(BaseTarget):
                 min_score=config.retriever.min_score,
                 embedder_config=config.retriever.embedder,
             )
-        self.tools = tools if tools is not None else build_tools(config.tools, knowledge_base)
+        self.tools = (
+            tools if tools is not None else build_tools(config.tools, knowledge_base)
+        )
         self._tools_by_name = {tool.name: tool for tool in self.tools}
 
-        if model is None:
-            from .factory import build_chat_model
-
-            model = build_chat_model(config, role="target")
-        self.model = model
+        self.model = model or build_chat_model(config, role="target")
 
         tool_names = ", ".join(self._tools_by_name) or "none"
         self.system_text = REACT_SYSTEM_TEMPLATE.format(
@@ -162,7 +153,10 @@ class ReActAgentTarget(BaseTarget):
             user_content = f"Context:\n{context}\n\nQuestion: {sample.input}"
         else:
             user_content = sample.input
-        return [SystemMessage(content=self.system_text), HumanMessage(content=user_content)]
+        return [
+            SystemMessage(content=self.system_text),
+            HumanMessage(content=user_content),
+        ]
 
     async def run(self, sample: EvalSample) -> TargetResult:
         trace = TargetTrace()
@@ -178,7 +172,9 @@ class ReActAgentTarget(BaseTarget):
             except Exception as exc:  # noqa: BLE001
                 latency_ms = (time.perf_counter() - llm_start) * 1000
                 error = f"{type(exc).__name__}: {exc}"
-                trace.add_step("error", name=self.config.model, error=error, latency_ms=latency_ms)
+                trace.add_step(
+                    "error", name=self.config.model, error=error, latency_ms=latency_ms
+                )
                 return TargetResult(
                     sample_id=sample.id,
                     output=last_text,
@@ -200,7 +196,7 @@ class ReActAgentTarget(BaseTarget):
             trace.add_step(
                 "llm",
                 name=self.config.model,
-                input=_message_dicts(messages),
+                input=message_dicts(messages),
                 output=truncate(text),
                 latency_ms=llm_ms,
                 tokens=step_usage.total_tokens,
@@ -282,7 +278,9 @@ class ReActAgentTarget(BaseTarget):
             )
             messages.append(HumanMessage(content=f"Observation: {observation}"))
 
-        error = f"agent exceeded max_steps={self.config.max_steps} without a final answer"
+        error = (
+            f"agent exceeded max_steps={self.config.max_steps} without a final answer"
+        )
         trace.add_step("error", name="max_steps", error=error)
         return TargetResult(
             sample_id=sample.id,

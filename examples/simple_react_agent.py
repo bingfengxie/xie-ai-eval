@@ -14,9 +14,9 @@ import asyncio
 import sys
 from pathlib import Path
 
-from ai.config import RetrieverConfig, TargetConfig
-from ai.models import EvalSample
-from ai.targets.react_agent import ReActAgentTarget
+from com.ai.eval.config import RetrieverConfig, TargetConfig
+from com.ai.eval.domain import EvalSample
+from com.ai.eval.targets.react_agent import ReActAgentTarget
 
 
 async def main(question: str) -> None:
@@ -43,7 +43,9 @@ async def main(question: str) -> None:
     print(f"Tokens:   {result.total_tokens}")
     print("\nTrace:")
     for step in result.trace.steps:
-        print(f"  [{step.index}] {step.type:<9} {step.name or '-':<18} {str(step.output)[:100]}")
+        print(
+            f"  [{step.index}] {step.type:<9} {step.name or '-':<18} {str(step.output)[:100]}"
+        )
     if result.trace.tool_calls:
         print("\nTool calls:")
         for call in result.trace.tool_calls:

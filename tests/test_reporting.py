@@ -6,8 +6,7 @@ import json
 
 import pytest
 
-from ai.models import (
-    Alert,
+from com.ai.eval.domain import (
     EvalSample,
     MetricResult,
     RunRecord,
@@ -15,7 +14,9 @@ from ai.models import (
     TargetResult,
     TargetTrace,
 )
-from ai.reporting import (
+from com.ai.eval.reporting import (
+    MetricMeta,
+    build_summary,
     compare_runs,
     export_badcases,
     render_comparison_html,
@@ -25,7 +26,6 @@ from ai.reporting import (
     render_metrics_csv,
     render_samples_csv,
 )
-from ai.summary import MetricMeta, build_summary
 
 
 def _result(
@@ -46,10 +46,14 @@ def _result(
         details={"k": "v"},
     )
     return SampleResult(
-        sample=EvalSample(id=sample_id, input=f"input-{sample_id}", expected="expected"),
+        sample=EvalSample(
+            id=sample_id, input=f"input-{sample_id}", expected="expected"
+        ),
         target=TargetResult(
             sample_id=sample_id,
-            output=output if output is not None else ("expected" if passed else "wrong"),
+            output=output
+            if output is not None
+            else ("expected" if passed else "wrong"),
             status=status,  # type: ignore[arg-type]
             error="boom" if status == "error" else None,
             latency_ms=5.0,
@@ -157,8 +161,8 @@ def test_compare_runs_classifies_changes() -> None:
     ]
     candidate_results = [
         _result("s1", False),  # regressed
-        _result("s2", True, output="<script>alert(2)</script>"),   # improved
-        _result("s3", True),   # added
+        _result("s2", True, output="<script>alert(2)</script>"),  # improved
+        _result("s3", True),  # added
     ]
     baseline = _run("base", baseline_results)
     candidate = _run("cand", candidate_results)
@@ -186,7 +190,10 @@ def test_compare_runs_classifies_changes() -> None:
 
 def test_compare_metric_deltas() -> None:
     baseline_results = [_result("s1", True, score=1.0), _result("s2", True, score=1.0)]
-    candidate_results = [_result("s1", True, score=0.5), _result("s2", False, score=0.2)]
+    candidate_results = [
+        _result("s1", True, score=0.5),
+        _result("s2", False, score=0.2),
+    ]
     comparison = compare_runs(
         _run("base", baseline_results),
         baseline_results,

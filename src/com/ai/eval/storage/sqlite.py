@@ -10,59 +10,20 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
-from .errors import StoreError
-from .models import MetricResult, RunRecord, SampleResult
-
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS runs (
-    id TEXT PRIMARY KEY,
-    task_name TEXT NOT NULL,
-    target_name TEXT NOT NULL,
-    status TEXT NOT NULL,
-    started_at REAL NOT NULL,
-    finished_at REAL,
-    config_json TEXT NOT NULL,
-    summary_json TEXT,
-    error TEXT
-);
-
-CREATE TABLE IF NOT EXISTS samples (
-    run_id TEXT NOT NULL,
-    sample_id TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    status TEXT NOT NULL,
-    passed INTEGER NOT NULL,
-    sample_json TEXT NOT NULL,
-    target_json TEXT NOT NULL,
-    latency_ms REAL NOT NULL,
-    tokens INTEGER NOT NULL,
-    cost_usd REAL NOT NULL,
-    error TEXT,
-    PRIMARY KEY (run_id, sample_id),
-    FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS sample_metrics (
-    run_id TEXT NOT NULL,
-    sample_id TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    evaluator TEXT NOT NULL,
-    metric TEXT NOT NULL,
-    score REAL NOT NULL,
-    passed INTEGER NOT NULL,
-    reason TEXT NOT NULL,
-    details_json TEXT NOT NULL,
-    PRIMARY KEY (run_id, sample_id, metric),
-    FOREIGN KEY (run_id, sample_id) REFERENCES samples(run_id, sample_id) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at DESC);
-CREATE INDEX IF NOT EXISTS idx_metrics_metric ON sample_metrics(run_id, metric);
-CREATE INDEX IF NOT EXISTS idx_samples_passed ON samples(run_id, passed);
-"""
+from ..domain import (
+    EvalSample,
+    MetricResult,
+    RunRecord,
+    RunSummary,
+    SampleResult,
+    TargetResult,
+)
+from ..errors import StoreError
+from .schema import SCHEMA
 
 
 class SQLiteStore:
@@ -77,7 +38,7 @@ class SQLiteStore:
             self._conn.execute("PRAGMA foreign_keys = ON")
             if self.path != ":memory:":
                 self._conn.execute("PRAGMA journal_mode = WAL")
-            self._conn.executescript(_SCHEMA)
+            self._conn.executescript(SCHEMA)
         except sqlite3.Error as exc:
             raise StoreError(f"cannot open database {self.path}: {exc}") from exc
 
@@ -85,10 +46,10 @@ class SQLiteStore:
         with self._lock:
             self._conn.close()
 
-    def __enter__(self) -> "SQLiteStore":
+    def __enter__(self) -> SQLiteStore:  # noqa: PYI034
         return self
 
-    def __exit__(self, *args: Any) -> None:
+    def __exit__(self, *args: object) -> None:
         self.close()
 
     @staticmethod
@@ -158,7 +119,9 @@ class SQLiteStore:
                         run.error,
                     ),
                 )
-                self._conn.execute("DELETE FROM sample_metrics WHERE run_id = ?", (run.id,))
+                self._conn.execute(
+                    "DELETE FROM sample_metrics WHERE run_id = ?", (run.id,)
+                )
                 self._conn.execute("DELETE FROM samples WHERE run_id = ?", (run.id,))
 
                 for position, sample_result in enumerate(sample_list):
@@ -201,7 +164,9 @@ class SQLiteStore:
                                 metric.score,
                                 1 if metric.passed else 0,
                                 metric.reason,
-                                json.dumps(metric.details, ensure_ascii=False, default=str),
+                                json.dumps(
+                                    metric.details, ensure_ascii=False, default=str
+                                ),
                             ),
                         )
         except sqlite3.Error as exc:
@@ -223,7 +188,8 @@ class SQLiteStore:
         try:
             with self._lock:
                 rows = self._conn.execute(
-                    "SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (max(1, limit),)
+                    "SELECT * FROM runs ORDER BY started_at DESC LIMIT ?",
+                    (max(1, limit),),
                 ).fetchall()
         except sqlite3.Error as exc:
             raise StoreError(f"failed to list runs: {exc}") from exc
@@ -233,7 +199,8 @@ class SQLiteStore:
         try:
             with self._lock:
                 rows = self._conn.execute(
-                    "SELECT * FROM samples WHERE run_id = ? ORDER BY position", (run_id,)
+                    "SELECT * FROM samples WHERE run_id = ? ORDER BY position",
+                    (run_id,),
                 ).fetchall()
                 metric_rows = self._conn.execute(
                     "SELECT * FROM sample_metrics WHERE run_id = ? ORDER BY sample_id, position",
@@ -257,8 +224,6 @@ class SQLiteStore:
 
         results: list[SampleResult] = []
         for row in rows:
-            from .models import EvalSample, TargetResult
-
             results.append(
                 SampleResult(
                     sample=EvalSample.model_validate_json(row["sample_json"]),
@@ -287,8 +252,6 @@ class SQLiteStore:
 
     @staticmethod
     def _row_to_run(row: sqlite3.Row) -> RunRecord:
-        from .models import RunSummary
-
         return RunRecord(
             id=row["id"],
             task_name=row["task_name"],

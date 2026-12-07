@@ -1,8 +1,8 @@
 """Evaluator engine: rules, embeddings and LLM judges."""
 
-from .base import BaseEvaluator, EvalContext, extract_json
-from .factory import EVALUATOR_TYPES, create_evaluator, create_evaluators
+from .base import BaseEvaluator, EvalContext
 from .judge import LLMJudgeEvaluator
+from .registry import EVALUATOR_TYPES, create_evaluator, create_evaluators
 from .rules import (
     ContainsEvaluator,
     ExactMatchEvaluator,
@@ -13,21 +13,23 @@ from .rules import (
     ToolCallEvaluator,
 )
 from .semantic import EmbeddingSimilarityEvaluator
+from .utils import extract_json, normalize_text
 
 __all__ = [
-    "BaseEvaluator",
-    "EvalContext",
-    "extract_json",
     "EVALUATOR_TYPES",
-    "create_evaluator",
-    "create_evaluators",
-    "LLMJudgeEvaluator",
+    "BaseEvaluator",
     "ContainsEvaluator",
+    "EmbeddingSimilarityEvaluator",
+    "EvalContext",
     "ExactMatchEvaluator",
     "JSONSchemaEvaluator",
+    "LLMJudgeEvaluator",
     "NumericEvaluator",
     "RegexEvaluator",
     "RetrievalHitEvaluator",
     "ToolCallEvaluator",
-    "EmbeddingSimilarityEvaluator",
+    "create_evaluator",
+    "create_evaluators",
+    "extract_json",
+    "normalize_text",
 ]

@@ -1,72 +1,45 @@
-"""Platform facade: run tasks, persist results, write reports, compare runs."""
+"""Application facade: run tasks, persist results, render reports and compare."""
 
 from __future__ import annotations
 
 import asyncio
-import json
-import logging
-import re
-import secrets
 import time
-import urllib.request
-from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-from .config import TaskConfig, redact_config
-from .datasets import dataset_fingerprint, load_dataset
-from .engine import ExecutionEngine, ProgressCallback
-from .errors import EvalError
-from .evaluators.factory import create_evaluators
-from .models import RunRecord, SampleResult
-from .reporting import (
-    compare_runs as build_comparison,
-    export_badcases as build_badcases,
-    render_comparison_html,
-    render_comparison_markdown,
+from ..config import TaskConfig, redact_config
+from ..datasets import dataset_fingerprint, load_dataset
+from ..domain import RunRecord, SampleResult
+from ..errors import EvalError
+from ..evaluators import create_evaluators
+from ..execution import (
+    ExecutionEngine,
+    PriorityScheduler,
+    ProgressCallback,
+    ScheduledJob,
+)
+from ..reporting import (
+    build_summary,
+    derive_run_status,
+    metric_metas_from_config,
     render_html,
     render_markdown,
     render_metrics_csv,
     render_samples_csv,
+    write_comparison_artifacts,
+    write_run_artifacts,
 )
-from .scheduling import PriorityScheduler, ScheduledJob
-from .storage import SQLiteStore
-from .summary import build_summary, derive_run_status, metric_metas_from_config
-from .targets.factory import build_target
-
-logger = logging.getLogger(__name__)
-
-WebhookSender = Callable[[str, dict[str, Any]], None]
-
-
-@dataclass
-class RunOutcome:
-    run: RunRecord
-    samples: list[SampleResult]
-    artifacts: dict[str, str] = field(default_factory=dict)
-
-    @property
-    def alerts(self):
-        return self.run.summary.alerts if self.run.summary else []
-
-
-def generate_run_id(task_name: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", task_name.lower()).strip("-")[:32] or "task"
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    return f"{timestamp}-{slug}-{secrets.token_hex(2)}"
-
-
-def _default_webhook_sender(url: str, payload: dict[str, Any]) -> None:
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    request = urllib.request.Request(
-        url,
-        data=data,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310 - user config
-        response.read()
+from ..reporting import (
+    compare_runs as build_comparison,
+)
+from ..reporting import (
+    export_badcases as build_badcases,
+)
+from ..storage import RunStore, SQLiteStore
+from ..targets import build_target
+from .notifications import WebhookSender, default_webhook_sender, notify_webhook
+from .outcome import RunOutcome
+from .run_ids import generate_run_id
 
 
 class EvalPlatform:
@@ -76,19 +49,19 @@ class EvalPlatform:
         self,
         db_path: str | Path = ".xie-eval/eval.db",
         *,
-        store: SQLiteStore | None = None,
+        store: RunStore | None = None,
         webhook_sender: WebhookSender | None = None,
     ) -> None:
         self.store = store or SQLiteStore(db_path)
-        self.webhook_sender = webhook_sender or _default_webhook_sender
+        self.webhook_sender = webhook_sender or default_webhook_sender
 
     def close(self) -> None:
         self.store.close()
 
-    def __enter__(self) -> "EvalPlatform":
+    def __enter__(self) -> EvalPlatform:  # noqa: PYI034
         return self
 
-    def __exit__(self, *args: Any) -> None:
+    def __exit__(self, *args: object) -> None:
         self.close()
 
     async def run_task(
@@ -156,14 +129,14 @@ class EvalPlatform:
         artifacts: dict[str, str] = {}
         if write_reports:
             artifacts = await asyncio.to_thread(
-                self._write_run_artifacts,
+                write_run_artifacts,
                 run,
                 results,
                 Path(output_dir) if output_dir is not None else Path(config.output_dir),
             )
 
         if summary.alerts and config.alerting.webhook_url:
-            await self._send_webhook(config, run)
+            await notify_webhook(self.webhook_sender, config.alerting.webhook_url, run)
 
         return RunOutcome(run=run, samples=results, artifacts=artifacts)
 
@@ -198,59 +171,6 @@ class EvalPlatform:
             raise EvalError("; ".join(errors))
         return [outcome.result for outcome in outcomes]
 
-    async def _send_webhook(self, config: TaskConfig, run: RunRecord) -> None:
-        assert config.alerting.webhook_url is not None
-        payload = {
-            "run_id": run.id,
-            "task_name": run.task_name,
-            "target_name": run.target_name,
-            "status": run.status,
-            "pass_rate": run.summary.pass_rate if run.summary else 0.0,
-            "alerts": (
-                [alert.model_dump(mode="json") for alert in run.summary.alerts]
-                if run.summary
-                else []
-            ),
-        }
-        try:
-            await asyncio.to_thread(
-                self.webhook_sender, config.alerting.webhook_url, payload
-            )
-        except Exception as exc:  # noqa: BLE001 - alerting must not fail a run
-            logger.warning("alert webhook failed for run %s: %s", run.id, exc)
-
-    def _write_run_artifacts(
-        self,
-        run: RunRecord,
-        results: list[SampleResult],
-        output_root: Path,
-    ) -> dict[str, str]:
-        run_dir = output_root.expanduser().resolve() / run.id
-        run_dir.mkdir(parents=True, exist_ok=True)
-        artifacts = {
-            "report_md": run_dir / "report.md",
-            "report_html": run_dir / "report.html",
-            "samples_csv": run_dir / "samples.csv",
-            "metrics_csv": run_dir / "metrics.csv",
-            "badcases_jsonl": run_dir / "badcases.jsonl",
-        }
-        artifacts["report_md"].write_text(
-            render_markdown(run, results), encoding="utf-8"
-        )
-        artifacts["report_html"].write_text(
-            render_html(run, results), encoding="utf-8"
-        )
-        artifacts["samples_csv"].write_text(
-            render_samples_csv(results), encoding="utf-8"
-        )
-        artifacts["metrics_csv"].write_text(
-            render_metrics_csv(results), encoding="utf-8"
-        )
-        artifacts["badcases_jsonl"].write_text(
-            build_badcases(results), encoding="utf-8"
-        )
-        return {name: str(path) for name, path in artifacts.items()}
-
     def get_run(self, run_id: str) -> RunRecord | None:
         return self.store.get_run(run_id)
 
@@ -275,7 +195,8 @@ class EvalPlatform:
             run_dir = Path(output_dir).expanduser().resolve()
         else:
             run_dir = (
-                Path(run.config.get("output_dir", "runs")).expanduser().resolve() / run.id
+                Path(run.config.get("output_dir", "runs")).expanduser().resolve()
+                / run.id
             )
         run_dir.mkdir(parents=True, exist_ok=True)
         artifacts: dict[str, str] = {}
@@ -317,24 +238,8 @@ class EvalPlatform:
             candidate,
             self.store.get_sample_results(candidate_id),
         )
-        out_dir = Path(output_dir).expanduser().resolve() / f"{baseline_id}__vs__{candidate_id}"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        markdown_path = out_dir / "comparison.md"
-        html_path = out_dir / "comparison.html"
-        json_path = out_dir / "comparison.json"
-        markdown_path.write_text(
-            render_comparison_markdown(comparison), encoding="utf-8"
-        )
-        html_path.write_text(render_comparison_html(comparison), encoding="utf-8")
-        json_path.write_text(
-            json.dumps(comparison, ensure_ascii=False, indent=2, default=str),
-            encoding="utf-8",
-        )
-        return comparison, {
-            "comparison_md": str(markdown_path),
-            "comparison_html": str(html_path),
-            "comparison_json": str(json_path),
-        }
+        artifacts = write_comparison_artifacts(comparison, output_dir)
+        return comparison, artifacts
 
     def export_badcases(
         self,

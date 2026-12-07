@@ -1,4 +1,8 @@
-"""Factories for chat models and systems under test."""
+"""Chat-model provider construction.
+
+Provider selection is isolated from the systems under test: targets and
+evaluators only depend on LangChain's ``BaseChatModel`` contract.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +12,6 @@ from langchain_core.language_models.chat_models import BaseChatModel
 
 from ..config import TargetConfig
 from ..errors import ConfigError
-from .base import BaseTarget
 
 ModelRole = Literal["target", "judge"]
 
@@ -48,7 +51,9 @@ def build_chat_model(config: TargetConfig, role: ModelRole = "target") -> BaseCh
 
         responses = config.options.get("responses")
         if not isinstance(responses, list) or not responses:
-            raise ConfigError("provider=fake requires target.options.responses: [str, ...]")
+            raise ConfigError(
+                "provider=fake requires target.options.responses: [str, ...]"
+            )
         return FakeListChatModel(responses=[str(item) for item in responses])
 
     if provider == "openai":
@@ -58,11 +63,10 @@ def build_chat_model(config: TargetConfig, role: ModelRole = "target") -> BaseCh
             raise ConfigError(
                 "provider=openai requires the 'openai' extra: `uv sync --extra openai`"
             ) from exc
-        options = _provider_options(config)
         return ChatOpenAI(
             model=config.model,
             temperature=config.temperature,
-            **options,
+            **_provider_options(config),
         )
 
     if provider == "anthropic":
@@ -72,29 +76,13 @@ def build_chat_model(config: TargetConfig, role: ModelRole = "target") -> BaseCh
             raise ConfigError(
                 "provider=anthropic requires `uv add langchain-anthropic`"
             ) from exc
-        options = _provider_options(config)
         return ChatAnthropic(
             model=config.model,
             temperature=config.temperature,
-            **options,
+            **_provider_options(config),
         )
 
     raise ConfigError(
-        f"unknown model provider {provider!r}; supported: offline, fake, openai, anthropic"
+        f"unknown model provider {provider!r}; "
+        "supported: offline, fake, openai, anthropic"
     )
-
-
-def build_target(config: TargetConfig) -> BaseTarget:
-    if config.type == "model":
-        from .direct import DirectModelTarget
-
-        return DirectModelTarget(config)
-    if config.type == "rag":
-        from .direct import RAGTarget
-
-        return RAGTarget(config)
-    if config.type == "react_agent":
-        from .react_agent import ReActAgentTarget
-
-        return ReActAgentTarget(config)
-    raise ConfigError(f"unknown target type {config.type!r}")

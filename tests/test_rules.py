@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from ai.config import EvaluatorConfig
-from ai.errors import ConfigError, EvaluatorError
-from ai.evaluators.base import extract_json
-from ai.evaluators.rules import (
+from com.ai.eval.config import EvaluatorConfig
+from com.ai.eval.domain import RetrievedDoc, ToolCallRecord
+from com.ai.eval.errors import ConfigError, EvaluatorError
+from com.ai.eval.evaluators.rules import (
     ContainsEvaluator,
     ExactMatchEvaluator,
     JSONSchemaEvaluator,
@@ -14,7 +14,7 @@ from ai.evaluators.rules import (
     RetrievalHitEvaluator,
     ToolCallEvaluator,
 )
-from ai.models import RetrievedDoc, ToolCallRecord
+from com.ai.eval.evaluators.utils import extract_json
 from tests.support import make_context
 
 
@@ -48,7 +48,9 @@ async def test_exact_match_without_expected_fails() -> None:
 async def test_contains_all_and_any() -> None:
     all_config = EvaluatorConfig(type="contains", params={"mode": "all"})
     metric = await ContainsEvaluator(all_config).evaluate(
-        make_context(output="Paris is in France", expected=["Paris", "France"], config=all_config)
+        make_context(
+            output="Paris is in France", expected=["Paris", "France"], config=all_config
+        )
     )
     assert metric.passed is True
     assert metric.score == 1.0
@@ -112,7 +114,9 @@ async def test_json_schema_invalid_and_unparseable() -> None:
     assert invalid.passed is False
     assert "name" in invalid.reason
 
-    unparseable = await evaluator.evaluate(make_context(output="not json", config=config))
+    unparseable = await evaluator.evaluate(
+        make_context(output="not json", config=config)
+    )
     assert unparseable.passed is False
     assert "not JSON" in unparseable.reason
 
@@ -127,47 +131,66 @@ def test_json_schema_invalid_schema_config() -> None:
 async def test_tool_call_all_pass_missing_and_arguments() -> None:
     config = EvaluatorConfig(
         type="tool_call",
-        params={"expected_tools": ["calculator"], "expected_arguments": {"calculator": {"expression": "2+2"}}},
+        params={
+            "expected_tools": ["calculator"],
+            "expected_arguments": {"calculator": {"expression": "2+2"}},
+        },
     )
     evaluator = ToolCallEvaluator(config)
-    calls = [ToolCallRecord(name="calculator", arguments={"expression": "2+2"}, output="4")]
+    calls = [
+        ToolCallRecord(name="calculator", arguments={"expression": "2+2"}, output="4")
+    ]
     metric = await evaluator.evaluate(
         make_context(output="4", tool_calls=calls, config=config)
     )
     assert metric.passed is True
     assert metric.score == 1.0
 
-    wrong_args = [ToolCallRecord(name="calculator", arguments={"expression": "3+3"}, output="6")]
+    wrong_args = [
+        ToolCallRecord(name="calculator", arguments={"expression": "3+3"}, output="6")
+    ]
     metric = await evaluator.evaluate(
         make_context(output="6", tool_calls=wrong_args, config=config)
     )
     assert metric.passed is False
 
-    missing = await evaluator.evaluate(make_context(output="4", tool_calls=[], config=config))
+    missing = await evaluator.evaluate(
+        make_context(output="4", tool_calls=[], config=config)
+    )
     assert missing.passed is False
     assert missing.details["missing"] == ["calculator"]
 
 
 async def test_tool_call_sequence_and_failed_calls() -> None:
-    config = EvaluatorConfig(type="tool_call", params={"expected_tools": ["a", "b"], "mode": "sequence"})
+    config = EvaluatorConfig(
+        type="tool_call", params={"expected_tools": ["a", "b"], "mode": "sequence"}
+    )
     evaluator = ToolCallEvaluator(config)
     ordered = [
         ToolCallRecord(name="a"),
         ToolCallRecord(name="x"),
         ToolCallRecord(name="b"),
     ]
-    assert (await evaluator.evaluate(make_context(tool_calls=ordered, config=config))).passed is True
+    assert (
+        await evaluator.evaluate(make_context(tool_calls=ordered, config=config))
+    ).passed is True
 
     out_of_order = [ToolCallRecord(name="b"), ToolCallRecord(name="a")]
-    assert (await evaluator.evaluate(make_context(tool_calls=out_of_order, config=config))).passed is False
+    assert (
+        await evaluator.evaluate(make_context(tool_calls=out_of_order, config=config))
+    ).passed is False
 
     failed_call = [ToolCallRecord(name="a", error="bad"), ToolCallRecord(name="b")]
-    assert (await evaluator.evaluate(make_context(tool_calls=failed_call, config=config))).passed is False
+    assert (
+        await evaluator.evaluate(make_context(tool_calls=failed_call, config=config))
+    ).passed is False
 
 
 async def test_tool_call_no_expected_passes() -> None:
     config = EvaluatorConfig(type="tool_call")
-    metric = await ToolCallEvaluator(config).evaluate(make_context(output="x", config=config))
+    metric = await ToolCallEvaluator(config).evaluate(
+        make_context(output="x", config=config)
+    )
     assert metric.passed is True
     assert metric.score == 1.0
 
@@ -185,7 +208,10 @@ async def test_retrieval_hit_recall_and_k() -> None:
         RetrievedDoc(id="d2", text="two"),
     ]
     context = make_context(
-        output="x", retrieved=docs, metadata={"expected_doc_ids": ["d1", "d2"]}, config=config
+        output="x",
+        retrieved=docs,
+        metadata={"expected_doc_ids": ["d1", "d2"]},
+        config=config,
     )
     metric = await evaluator.evaluate(context)
     assert metric.score == 0.5
@@ -220,9 +246,13 @@ async def test_numeric_tolerance() -> None:
         make_context(output="the result is 3.14159", expected=3.14, config=config)
     )
     assert metric.passed is True
-    metric = await evaluator.evaluate(make_context(output="result 4", expected=3.14, config=config))
+    metric = await evaluator.evaluate(
+        make_context(output="result 4", expected=3.14, config=config)
+    )
     assert metric.passed is False
-    metric = await evaluator.evaluate(make_context(output="4", expected="not-a-number", config=config))
+    metric = await evaluator.evaluate(
+        make_context(output="4", expected="not-a-number", config=config)
+    )
     assert metric.score == 0.0
 
 

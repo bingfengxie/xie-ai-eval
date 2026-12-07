@@ -3,55 +3,25 @@
 from __future__ import annotations
 
 import asyncio
-import time
-from typing import Callable
+import logging
+from collections.abc import Callable
 
-from .config import BudgetConfig, ConcurrencyConfig, RetryConfig
-from .evaluators.base import BaseEvaluator, EvalContext
-from .models import (
+from ..config import BudgetConfig, ConcurrencyConfig, RetryConfig
+from ..domain import (
     EvalSample,
     MetricResult,
     SampleResult,
     TargetResult,
     TargetTrace,
 )
-from .scheduling import split_samples
-from .targets.base import BaseTarget
+from ..evaluators.base import BaseEvaluator, EvalContext
+from ..targets.base import BaseTarget
+from .budget import BudgetTracker
+from .scheduler import split_samples
+
+logger = logging.getLogger(__name__)
 
 ProgressCallback = Callable[[int, int, SampleResult], None]
-
-
-class BudgetTracker:
-    """Tracks token/cost/wall-clock budgets for one run."""
-
-    def __init__(self, budget: BudgetConfig, started_at: float | None = None) -> None:
-        self.budget = budget
-        self.started_at = started_at if started_at is not None else time.monotonic()
-        self.tokens_used = 0
-        self.cost_used = 0.0
-
-    def exhausted_reason(self) -> str | None:
-        if self.budget.max_seconds is not None:
-            elapsed = time.monotonic() - self.started_at
-            if elapsed >= self.budget.max_seconds:
-                return (
-                    f"wall-clock budget exhausted: {elapsed:.2f}s >= "
-                    f"{self.budget.max_seconds:.2f}s"
-                )
-        if self.budget.max_tokens is not None and self.tokens_used >= self.budget.max_tokens:
-            return (
-                f"token budget exhausted: {self.tokens_used} >= {self.budget.max_tokens}"
-            )
-        if self.budget.max_cost_usd is not None and self.cost_used >= self.budget.max_cost_usd:
-            return (
-                f"cost budget exhausted: ${self.cost_used:.6f} >= "
-                f"${self.budget.max_cost_usd:.6f}"
-            )
-        return None
-
-    def record(self, result: TargetResult) -> None:
-        self.tokens_used += result.total_tokens
-        self.cost_used += result.cost_usd
 
 
 class ExecutionEngine:
@@ -95,8 +65,8 @@ class ExecutionEngine:
             if self.progress is not None:
                 try:
                     self.progress(completed, total, result)
-                except Exception:  # noqa: BLE001 - progress must never break a run
-                    pass
+                except Exception:  # progress must never break a run
+                    logger.debug("progress callback failed", exc_info=True)
             return result
 
         async def run_shard(shard: list[EvalSample]) -> list[SampleResult]:
@@ -110,7 +80,9 @@ class ExecutionEngine:
         by_id = {item.sample.id: item for item in flattened}
         return [by_id[sample.id] for sample in samples]
 
-    async def _run_sample(self, sample: EvalSample, budget: BudgetTracker) -> SampleResult:
+    async def _run_sample(
+        self, sample: EvalSample, budget: BudgetTracker
+    ) -> SampleResult:
         attempts = 0
         last_result: TargetResult | None = None
         prompt_tokens = completion_tokens = total_tokens = 0
@@ -192,7 +164,9 @@ class ExecutionEngine:
             passed=passed,
         )
 
-    async def _evaluate(self, sample: EvalSample, result: TargetResult) -> list[MetricResult]:
+    async def _evaluate(
+        self, sample: EvalSample, result: TargetResult
+    ) -> list[MetricResult]:
         async def safe_evaluate(evaluator: BaseEvaluator) -> MetricResult:
             context = EvalContext(sample=sample, result=result, config=evaluator.config)
             try:
@@ -208,7 +182,9 @@ class ExecutionEngine:
                 )
 
         return list(
-            await asyncio.gather(*(safe_evaluate(evaluator) for evaluator in self.evaluators))
+            await asyncio.gather(
+                *(safe_evaluate(evaluator) for evaluator in self.evaluators)
+            )
         )
 
     @staticmethod

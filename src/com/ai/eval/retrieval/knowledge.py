@@ -15,9 +15,9 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field
 
-from ..embeddings import Embedder, HashingEmbedder, cosine_similarity
+from ..domain import RetrievedDoc
 from ..errors import ConfigError, TargetError
-from ..models import RetrievedDoc
+from .embeddings import Embedder, HashingEmbedder, cosine_similarity
 
 
 class KnowledgeDocument(BaseModel):
@@ -38,15 +38,25 @@ def _load_rows(path: Path) -> list[Any]:
             rows = [json.loads(line) for line in text.splitlines() if line.strip()]
         elif suffix == ".json":
             data = json.loads(text)
-            rows = data.get("documents", data.get("docs", data)) if isinstance(data, dict) else data
+            rows = (
+                data.get("documents", data.get("docs", data))
+                if isinstance(data, dict)
+                else data
+            )
         else:
             data = yaml.safe_load(text)
-            rows = data.get("documents", data.get("docs", data)) if isinstance(data, dict) else data
+            rows = (
+                data.get("documents", data.get("docs", data))
+                if isinstance(data, dict)
+                else data
+            )
     except (json.JSONDecodeError, yaml.YAMLError) as exc:
         raise TargetError(f"invalid knowledge base {path}: {exc}") from exc
 
     if not isinstance(rows, list) or not rows:
-        raise TargetError(f"knowledge base {path} must contain a non-empty list of documents")
+        raise TargetError(
+            f"knowledge base {path} must contain a non-empty list of documents"
+        )
     return rows
 
 
@@ -63,7 +73,9 @@ class KnowledgeBase:
         self.documents = documents
         self.embedder = embedder or HashingEmbedder(1024)
         self.min_score = min_score
-        self._vectors = [self.embedder.embed(self._index_text(doc)) for doc in documents]
+        self._vectors = [
+            self.embedder.embed(self._index_text(doc)) for doc in documents
+        ]
 
     @staticmethod
     def _index_text(doc: KnowledgeDocument) -> str:
@@ -77,7 +89,7 @@ class KnowledgeBase:
         *,
         embedder: Embedder | None = None,
         min_score: float = 0.05,
-    ) -> "KnowledgeBase":
+    ) -> KnowledgeBase:
         kb_path = Path(path)
         if not kb_path.exists():
             raise TargetError(f"knowledge base not found: {kb_path}")
@@ -88,16 +100,22 @@ class KnowledgeBase:
             doc_id = row.get("id", row.get("doc_id", f"doc-{index}"))
             text = row.get("text", row.get("content"))
             if text is None:
-                raise TargetError(f"{kb_path}: document {index} has no text/content field")
+                raise TargetError(
+                    f"{kb_path}: document {index} has no text/content field"
+                )
             metadata = row.get("metadata") or {}
             if not isinstance(metadata, dict):
-                raise TargetError(f"{kb_path}: document {index} metadata must be an object")
+                raise TargetError(
+                    f"{kb_path}: document {index} metadata must be an object"
+                )
             documents.append(
                 KnowledgeDocument(id=str(doc_id), text=str(text), metadata=metadata)
             )
         return cls(documents, embedder=embedder, min_score=min_score)
 
-    def search(self, query: str, top_k: int = 3, min_score: float | None = None) -> list[RetrievedDoc]:
+    def search(
+        self, query: str, top_k: int = 3, min_score: float | None = None
+    ) -> list[RetrievedDoc]:
         if not query or not query.strip():
             return []
         threshold = self.min_score if min_score is None else min_score
@@ -121,7 +139,7 @@ def build_knowledge_base(
     min_score: float = 0.05,
     embedder_config: dict[str, Any] | None = None,
 ) -> KnowledgeBase:
-    from ..embeddings import get_embedder
+    from .embeddings import get_embedder
 
     try:
         embedder = get_embedder(embedder_config)

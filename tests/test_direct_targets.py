@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from ai.config import RetrieverConfig, TargetConfig
-from ai.models import EvalSample
-from ai.targets.direct import DirectModelTarget, RAGTarget
-from ai.targets.factory import build_target
-from ai.targets.knowledge import KnowledgeBase
+from com.ai.eval.config import RetrieverConfig, TargetConfig
+from com.ai.eval.domain import EvalSample
+from com.ai.eval.retrieval import KnowledgeBase
+from com.ai.eval.targets import DirectModelTarget, RAGTarget
+from com.ai.eval.targets.registry import build_target
 from tests.support import RaisingChatModel, RecordingChatModel
 
 
@@ -57,7 +57,9 @@ async def test_rag_target_retrieves_and_answers(kb_path: Path) -> None:
     )
     model = RecordingChatModel(response="Paris is the capital of France.")
     target = RAGTarget(config, model=model)
-    result = await target.run(EvalSample(id="s1", input="What is the capital of France?"))
+    result = await target.run(
+        EvalSample(id="s1", input="What is the capital of France?")
+    )
     assert result.status == "success"
     assert result.trace.retrieved[0].id == "doc-paris"
     assert result.trace.metadata["retrieved_ids"][0] == "doc-paris"
@@ -73,7 +75,9 @@ async def test_rag_target_empty_retrieval_still_calls_model(kb_path: Path) -> No
     )
     model = RecordingChatModel(response="I don't know.")
     target = RAGTarget(config, model=model)
-    result = await target.run(EvalSample(id="s1", input="Unrelated question about quantum gravity?"))
+    result = await target.run(
+        EvalSample(id="s1", input="Unrelated question about quantum gravity?")
+    )
     assert result.trace.retrieved == []
     assert result.status == "success"
     assert "Context:" not in str(model.calls[0][1].content)

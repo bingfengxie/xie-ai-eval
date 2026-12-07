@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Iterable, TypeVar
+from typing import Any, TypeVar
 
-from .models import EvalSample
+from ..domain import EvalSample
 
 T = TypeVar("T")
 
@@ -27,9 +28,7 @@ def split_samples(samples: list[EvalSample], shards: int) -> list[list[EvalSampl
     return [samples[index::shard_count] for index in range(shard_count)]
 
 
-async def run_concurrently(
-    awaitables: Iterable[Awaitable[T]], limit: int
-) -> list[T]:
+async def run_concurrently(awaitables: Iterable[Awaitable[T]], limit: int) -> list[T]:
     """Await all awaitables with a global concurrency ceiling.
 
     Results preserve input order.  Exceptions propagate after all tasks finish,

@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from ..config import EvaluatorConfig
-from ..embeddings import cosine_similarity, get_embedder
-from ..models import MetricResult
+from ..domain import MetricResult
+from ..retrieval import cosine_similarity, get_embedder
 from .base import BaseEvaluator, EvalContext
 
 

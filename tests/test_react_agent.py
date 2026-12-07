@@ -3,11 +3,11 @@ from __future__ import annotations
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
-from ai.config import TargetConfig
-from ai.errors import ConfigError
-from ai.models import EvalSample
-from ai.targets.react_agent import ReActAgentTarget, parse_react_response
-from ai.targets.tools import build_tools
+from com.ai.eval.config import TargetConfig
+from com.ai.eval.domain import EvalSample
+from com.ai.eval.errors import ConfigError
+from com.ai.eval.targets.react_agent import ReActAgentTarget, parse_react_response
+from com.ai.eval.tools import build_tools
 
 SAMPLE = EvalSample(id="q1", input="What is 6 * 7?", expected="42")
 

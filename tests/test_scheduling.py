@@ -4,8 +4,8 @@ import asyncio
 
 import pytest
 
-from ai.models import EvalSample
-from ai.scheduling import (
+from com.ai.eval.domain import EvalSample
+from com.ai.eval.execution.scheduler import (
     PriorityScheduler,
     ScheduledJob,
     run_concurrently,

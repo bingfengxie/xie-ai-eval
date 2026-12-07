@@ -49,9 +49,11 @@ def create_evaluator(
     evaluator_type = EVALUATOR_TYPES.get(key)
     if evaluator_type is None:
         available = ", ".join(sorted(EVALUATOR_TYPES))
-        raise ConfigError(f"unknown evaluator type {config.type!r}; available: {available}")
+        raise ConfigError(
+            f"unknown evaluator type {config.type!r}; available: {available}"
+        )
     if key == "llm_judge":
-        return LLMJudgeEvaluator(config, model=judge_model)  # type: ignore[return-value]
+        return LLMJudgeEvaluator(config, model=judge_model)
     return evaluator_type(config)
 
 

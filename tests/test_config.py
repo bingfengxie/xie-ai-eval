@@ -4,13 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from ai.config import (
+from com.ai.eval.config import (
     EvaluatorConfig,
     load_task_config,
     load_task_config_from_dict,
     redact_config,
 )
-from ai.errors import ConfigError
+from com.ai.eval.errors import ConfigError
 
 
 def _write_config(path: Path, content: str) -> Path:

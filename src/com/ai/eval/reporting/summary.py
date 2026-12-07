@@ -5,8 +5,8 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-from .config import EvaluatorConfig
-from .models import Alert, MetricSummary, RunStatus, RunSummary, SampleResult
+from ..config import EvaluatorConfig
+from ..domain import Alert, MetricSummary, RunStatus, RunSummary, SampleResult
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,9 @@ def build_summary(
     skipped = sum(1 for item in results if item.target.status == "skipped")
     passed = sum(1 for item in results if item.passed)
 
-    latencies = [item.target.latency_ms for item in results if item.target.status != "skipped"]
+    latencies = [
+        item.target.latency_ms for item in results if item.target.status != "skipped"
+    ]
     total_tokens = sum(item.target.total_tokens for item in results)
     total_cost = sum(item.target.cost_usd for item in results)
 
@@ -98,7 +100,8 @@ def build_summary(
         if summary.count > 0 and summary.weight > 0
     ]
     overall_score = (
-        sum(weight * score for weight, score in weighted) / sum(weight for weight, _ in weighted)
+        sum(weight * score for weight, score in weighted)
+        / sum(weight for weight, _ in weighted)
         if weighted
         else 0.0
     )

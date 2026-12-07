@@ -12,21 +12,21 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
-from ai.config import (
+from com.ai.eval.config import (
     DatasetConfig,
     EvaluatorConfig,
     TargetConfig,
     TaskConfig,
 )
-from ai.evaluators.base import EvalContext
-from ai.models import (
+from com.ai.eval.domain import (
     EvalSample,
     RetrievedDoc,
     TargetResult,
     TargetTrace,
     ToolCallRecord,
 )
-from ai.targets.base import BaseTarget
+from com.ai.eval.evaluators.base import EvalContext
+from com.ai.eval.targets.base import BaseTarget
 
 
 class RecordingChatModel(BaseChatModel):
@@ -47,7 +47,9 @@ class RecordingChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         self.calls.append(list(messages))
-        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=self.response))])
+        return ChatResult(
+            generations=[ChatGeneration(message=AIMessage(content=self.response))]
+        )
 
 
 class RaisingChatModel(BaseChatModel):

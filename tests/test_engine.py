@@ -1,10 +1,15 @@
 from __future__ import annotations
 
-from ai.config import BudgetConfig, ConcurrencyConfig, EvaluatorConfig, RetryConfig
-from ai.engine import ExecutionEngine
-from ai.evaluators.base import BaseEvaluator, EvalContext
-from ai.evaluators.rules import ExactMatchEvaluator
-from ai.models import EvalSample, MetricResult
+from com.ai.eval.config import (
+    BudgetConfig,
+    ConcurrencyConfig,
+    EvaluatorConfig,
+    RetryConfig,
+)
+from com.ai.eval.domain import EvalSample, MetricResult
+from com.ai.eval.evaluators.base import BaseEvaluator, EvalContext
+from com.ai.eval.evaluators.rules import ExactMatchEvaluator
+from com.ai.eval.execution.engine import ExecutionEngine
 from tests.support import FixedTarget, FlakyTarget
 
 
@@ -23,7 +28,9 @@ class BoomEvaluator(BaseEvaluator):
     type = "boom"
     default_threshold = 0.0
 
-    async def evaluate(self, context: EvalContext) -> MetricResult:  # pragma: no cover - raises
+    async def evaluate(
+        self, context: EvalContext
+    ) -> MetricResult:  # pragma: no cover - raises
         raise RuntimeError("evaluator exploded")
 
 
@@ -85,7 +92,12 @@ async def test_token_budget_skips_remaining_samples() -> None:
         concurrency=ConcurrencyConfig(shards=1, max_concurrency=1),
     )
     results = await engine.run(_samples(4))
-    assert [result.target.status for result in results] == ["success", "skipped", "skipped", "skipped"]
+    assert [result.target.status for result in results] == [
+        "success",
+        "skipped",
+        "skipped",
+        "skipped",
+    ]
     assert results[1].metrics == []
     assert "token budget" in (results[1].target.error or "")
 
@@ -129,7 +141,9 @@ async def test_concurrency_is_bounded_and_order_preserved() -> None:
     )
     results = await engine.run(_samples(6))
     assert tracker["max_active"] == 2
-    assert [result.sample.id for result in results] == [f"s{index}" for index in range(6)]
+    assert [result.sample.id for result in results] == [
+        f"s{index}" for index in range(6)
+    ]
 
 
 async def test_evaluator_error_is_isolated() -> None:

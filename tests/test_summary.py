@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import pytest
 
-from ai.config import EvaluatorConfig
-from ai.models import (
+from com.ai.eval.config import EvaluatorConfig
+from com.ai.eval.domain import (
     EvalSample,
     MetricResult,
     SampleResult,
     TargetResult,
 )
-from ai.summary import (
+from com.ai.eval.reporting import (
     MetricMeta,
     build_summary,
     derive_run_status,
@@ -48,9 +48,32 @@ def _metric(score: float, passed: bool, name: str = "answer") -> MetricResult:
 def test_build_summary_counts_metrics_and_scores() -> None:
     results = [
         _result("s1", metrics=[_metric(1.0, True)], latency=10, tokens=10, cost=0.01),
-        _result("s2", passed=False, metrics=[_metric(0.0, False)], latency=20, tokens=20, cost=0.02),
-        _result("s3", status="error", passed=False, metrics=[], latency=5, tokens=0, cost=0.0),
-        _result("s4", status="skipped", passed=False, metrics=[], latency=0, tokens=0, cost=0.0),
+        _result(
+            "s2",
+            passed=False,
+            metrics=[_metric(0.0, False)],
+            latency=20,
+            tokens=20,
+            cost=0.02,
+        ),
+        _result(
+            "s3",
+            status="error",
+            passed=False,
+            metrics=[],
+            latency=5,
+            tokens=0,
+            cost=0.0,
+        ),
+        _result(
+            "s4",
+            status="skipped",
+            passed=False,
+            metrics=[],
+            latency=0,
+            tokens=0,
+            cost=0.0,
+        ),
     ]
     summary = build_summary(
         results,
@@ -90,7 +113,9 @@ def test_build_summary_alerts_for_metric_and_overall() -> None:
         "overall_pass_rate",
         "missing_metric",
     }
-    missing = next(alert for alert in summary.alerts if alert.metric == "missing_metric")
+    missing = next(
+        alert for alert in summary.alerts if alert.metric == "missing_metric"
+    )
     assert missing.actual == 0.0
 
 
@@ -107,8 +132,16 @@ def test_no_data_metrics_stay_zero() -> None:
 def test_derive_run_status() -> None:
     assert derive_run_status(build_summary([], [])) == "failed"
     assert derive_run_status(build_summary([_result("s1")], [])) == "completed"
-    assert derive_run_status(build_summary([_result("s1"), _result("s2", status="error")], [])) == "partial"
-    assert derive_run_status(build_summary([_result("s1", status="skipped")], [])) == "failed"
+    assert (
+        derive_run_status(
+            build_summary([_result("s1"), _result("s2", status="error")], [])
+        )
+        == "partial"
+    )
+    assert (
+        derive_run_status(build_summary([_result("s1", status="skipped")], []))
+        == "failed"
+    )
 
 
 def test_metric_metas_from_config() -> None:

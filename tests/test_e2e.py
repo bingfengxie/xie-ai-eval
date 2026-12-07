@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from ai.cli import main
-from ai.config import (
+from com.ai.eval.application import EvalPlatform
+from com.ai.eval.cli import main
+from com.ai.eval.config import (
     AlertingConfig,
     ConcurrencyConfig,
     DatasetConfig,
@@ -16,9 +17,7 @@ from ai.config import (
     TargetConfig,
     TaskConfig,
 )
-from ai.errors import EvalError
-from ai.models import EvalSample
-from ai.service import EvalPlatform
+from com.ai.eval.errors import EvalError
 from tests.support import write_jsonl
 
 
@@ -26,18 +25,50 @@ def _agent_assets(tmp_path: Path) -> tuple[Path, Path]:
     kb = write_jsonl(
         tmp_path / "kb.jsonl",
         [
-            {"id": "doc-founder", "title": "Acme founder", "text": "Acme Corp was founded by Jane Doe."},
-            {"id": "doc-hq", "title": "Acme HQ", "text": "Acme Corp is headquartered in Berlin."},
-            {"id": "doc-products", "title": "Acme products", "text": "Acme Corp sells robots."},
+            {
+                "id": "doc-founder",
+                "title": "Acme founder",
+                "text": "Acme Corp was founded by Jane Doe.",
+            },
+            {
+                "id": "doc-hq",
+                "title": "Acme HQ",
+                "text": "Acme Corp is headquartered in Berlin.",
+            },
+            {
+                "id": "doc-products",
+                "title": "Acme products",
+                "text": "Acme Corp sells robots.",
+            },
         ],
     )
     dataset = write_jsonl(
         tmp_path / "agent.jsonl",
         [
-            {"id": "m1", "input": "What is 2 * 3?", "expected": "6", "metadata": {"expected_tools": ["calculator"]}},
-            {"id": "m2", "input": "What is 10 / 2?", "expected": "5", "metadata": {"expected_tools": ["calculator"]}},
-            {"id": "k1", "input": "Who founded Acme Corp?", "expected": "Jane Doe", "metadata": {"expected_tools": ["knowledge_search"]}},
-            {"id": "k2", "input": "Where is Acme Corp headquartered?", "expected": "Berlin", "metadata": {"expected_tools": ["knowledge_search"]}},
+            {
+                "id": "m1",
+                "input": "What is 2 * 3?",
+                "expected": "6",
+                "metadata": {"expected_tools": ["calculator"]},
+            },
+            {
+                "id": "m2",
+                "input": "What is 10 / 2?",
+                "expected": "5",
+                "metadata": {"expected_tools": ["calculator"]},
+            },
+            {
+                "id": "k1",
+                "input": "Who founded Acme Corp?",
+                "expected": "Jane Doe",
+                "metadata": {"expected_tools": ["knowledge_search"]},
+            },
+            {
+                "id": "k2",
+                "input": "Where is Acme Corp headquartered?",
+                "expected": "Berlin",
+                "metadata": {"expected_tools": ["knowledge_search"]},
+            },
         ],
     )
     return dataset, kb
@@ -171,17 +202,23 @@ def test_run_tasks_uses_priority_scheduler(tmp_path: Path) -> None:
     dataset, kb = _agent_assets(tmp_path)
     configs = [
         _agent_config(tmp_path, dataset, kb, name="low", tools=["knowledge_search"]),
-        _agent_config(tmp_path, dataset, kb, name="high", tools=["calculator", "knowledge_search"]),
+        _agent_config(
+            tmp_path, dataset, kb, name="high", tools=["calculator", "knowledge_search"]
+        ),
     ]
     configs[0].priority = 1
     configs[1].priority = 9
     with EvalPlatform(tmp_path / "eval.db") as platform:
-        outcomes = asyncio.run(platform.run_tasks(configs, workers=1, write_reports=False))
+        outcomes = asyncio.run(
+            platform.run_tasks(configs, workers=1, write_reports=False)
+        )
     assert {outcome.run.task_name for outcome in outcomes} == {"low", "high"}
     assert len(outcomes) == 2
 
 
-def _direct_config(tmp_path: Path, *, expected: str, name: str, threshold: float = 1.0) -> Path:
+def _direct_config(
+    tmp_path: Path, *, expected: str, name: str, threshold: float = 1.0
+) -> Path:
     dataset = write_jsonl(
         tmp_path / f"{name}.jsonl",
         [{"id": "s1", "input": "Say something", "expected": expected}],
@@ -212,9 +249,7 @@ def test_cli_run_list_show_report_badcases(tmp_path: Path, capsys) -> None:
     db = tmp_path / "cli.db"
     config = _direct_config(tmp_path, expected="I don't know.", name="passing")
 
-    exit_code = main(
-        ["--db", str(db), "run", "-c", str(config), "--quiet", "--json"]
-    )
+    exit_code = main(["--db", str(db), "run", "-c", str(config), "--quiet", "--json"])
     assert exit_code == 0
     payload = json.loads(capsys.readouterr().out)
     run_id = payload[0]["run_id"]
@@ -231,7 +266,21 @@ def test_cli_run_list_show_report_badcases(tmp_path: Path, capsys) -> None:
     assert len(detail["samples"]) == 1
 
     out_dir = tmp_path / "regen"
-    assert main(["--db", str(db), "report", run_id, "--formats", "md,html", "--out-dir", str(out_dir)]) == 0
+    assert (
+        main(
+            [
+                "--db",
+                str(db),
+                "report",
+                run_id,
+                "--formats",
+                "md,html",
+                "--out-dir",
+                str(out_dir),
+            ]
+        )
+        == 0
+    )
     output = capsys.readouterr().out
     assert "report_md" in output
     assert (out_dir / "report.md").exists()
@@ -282,7 +331,9 @@ def test_cli_compare_and_badcases_for_failures(tmp_path: Path, capsys) -> None:
         == 0
     )
     comparison = json.loads(capsys.readouterr().out)
-    assert (comparison_dir / f"{baseline_id}__vs__{candidate_id}" / "comparison.md").exists()
+    assert (
+        comparison_dir / f"{baseline_id}__vs__{candidate_id}" / "comparison.md"
+    ).exists()
     assert comparison["summary"]["regressed_count"] == 1
     assert comparison["summary"]["verdict"] == "regression"
 

@@ -1,18 +1,15 @@
-"""Systems under test (targets)."""
+"""Systems under test and their registry."""
 
-from .base import BaseTarget, Usage, extract_usage, estimate_tokens
-from .direct import DirectModelTarget, RAGTarget
-from .factory import build_chat_model, build_target
+from .base import BaseTarget
+from .model import DirectModelTarget
+from .rag import RAGTarget
 from .react_agent import ReActAgentTarget
+from .registry import build_target
 
 __all__ = [
     "BaseTarget",
-    "Usage",
-    "extract_usage",
-    "estimate_tokens",
     "DirectModelTarget",
     "RAGTarget",
     "ReActAgentTarget",
-    "build_chat_model",
     "build_target",
 ]

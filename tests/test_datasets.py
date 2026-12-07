@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from ai.config import DatasetConfig
-from ai.datasets import dataset_fingerprint, load_dataset
-from ai.errors import DatasetError
+from com.ai.eval.config import DatasetConfig
+from com.ai.eval.datasets import dataset_fingerprint, load_dataset
+from com.ai.eval.errors import DatasetError
 from tests.support import write_jsonl
 
 
@@ -16,7 +16,13 @@ def test_load_jsonl_defaults(tmp_path: Path) -> None:
     path = write_jsonl(
         tmp_path / "data.jsonl",
         [
-            {"id": "a", "input": "hello", "expected": "world", "context": ["ctx"], "metadata": {"x": 1}},
+            {
+                "id": "a",
+                "input": "hello",
+                "expected": "world",
+                "context": ["ctx"],
+                "metadata": {"x": 1},
+            },
             {"input": "no id"},
         ],
     )
@@ -40,7 +46,9 @@ def test_load_json_list_and_samples_key(tmp_path: Path) -> None:
 def test_load_yaml_and_custom_fields(tmp_path: Path) -> None:
     path = tmp_path / "data.yaml"
     path.write_text(
-        yaml.safe_dump([{"key": "id-1", "question": "q", "answer": "a", "meta": {"m": 1}}]),
+        yaml.safe_dump(
+            [{"key": "id-1", "question": "q", "answer": "a", "meta": {"m": 1}}]
+        ),
         encoding="utf-8",
     )
     config = DatasetConfig(
@@ -69,7 +77,9 @@ def test_missing_input_field(tmp_path: Path) -> None:
 
 
 def test_duplicate_ids(tmp_path: Path) -> None:
-    path = write_jsonl(tmp_path / "dup.jsonl", [{"id": "a", "input": "1"}, {"id": "a", "input": "2"}])
+    path = write_jsonl(
+        tmp_path / "dup.jsonl", [{"id": "a", "input": "1"}, {"id": "a", "input": "2"}]
+    )
     with pytest.raises(DatasetError, match="duplicate sample ids"):
         load_dataset(DatasetConfig(path=str(path)))
 
@@ -82,7 +92,9 @@ def test_non_object_row(tmp_path: Path) -> None:
 
 
 def test_metadata_must_be_object(tmp_path: Path) -> None:
-    path = write_jsonl(tmp_path / "bad.jsonl", [{"id": "a", "input": "q", "metadata": [1]}])
+    path = write_jsonl(
+        tmp_path / "bad.jsonl", [{"id": "a", "input": "q", "metadata": [1]}]
+    )
     with pytest.raises(DatasetError, match="metadata must be an object"):
         load_dataset(DatasetConfig(path=str(path)))
 

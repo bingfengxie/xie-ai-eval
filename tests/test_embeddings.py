@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from ai.embeddings import HashingEmbedder, cosine_similarity, get_embedder
-from ai.errors import ConfigError
+from com.ai.eval.errors import ConfigError
+from com.ai.eval.retrieval import HashingEmbedder, cosine_similarity, get_embedder
 
 
 def test_embedding_is_deterministic() -> None:
@@ -20,7 +20,9 @@ def test_similar_text_scores_higher_than_unrelated() -> None:
     similar = embedder.embed("The capital of France is Paris")
     unrelated = embedder.embed("Industrial robots and sensors")
     assert cosine_similarity(reference, similar) > 0.5
-    assert cosine_similarity(reference, similar) > cosine_similarity(reference, unrelated)
+    assert cosine_similarity(reference, similar) > cosine_similarity(
+        reference, unrelated
+    )
 
 
 def test_zero_vector_similarity() -> None:

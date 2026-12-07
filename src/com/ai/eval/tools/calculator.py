@@ -1,4 +1,4 @@
-"""LangChain tools available to the demo ReAct agent."""
+"""Safe arithmetic tool backed by an AST whitelist."""
 
 from __future__ import annotations
 
@@ -6,10 +6,7 @@ import ast
 import math
 from typing import Any
 
-from langchain_core.tools import BaseTool, tool
-
-from ..errors import ConfigError
-from .knowledge import KnowledgeBase
+from langchain_core.tools import tool
 
 MAX_EXPRESSION_LENGTH = 200
 MAX_ABS_RESULT = 1e100
@@ -86,7 +83,7 @@ def safe_eval(expression: str) -> float | int:
     return result
 
 
-def format_number(value: float | int) -> str:
+def format_number(value: float) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     if isinstance(value, float):
@@ -99,34 +96,3 @@ def calculator(expression: str) -> str:
     """Evaluate basic arithmetic. Input: expression such as "12 * 7" or "2 ** 10"."""
 
     return format_number(safe_eval(expression))
-
-
-def make_knowledge_search_tool(kb: KnowledgeBase) -> BaseTool:
-    @tool("knowledge_search")
-    def knowledge_search(query: str) -> str:
-        """Search the internal knowledge base. Input: a natural language query."""
-        hits = kb.search(query, top_k=1, min_score=0.05)
-        if not hits:
-            return "No relevant document found."
-        return hits[0].text
-
-    return knowledge_search
-
-
-def build_tools(names: list[str], kb: KnowledgeBase | None = None) -> list[BaseTool]:
-    """Instantiate the configured tools, failing fast on unknown names."""
-
-    built: list[BaseTool] = []
-    for name in names:
-        if name == "calculator":
-            built.append(calculator)
-        elif name == "knowledge_search":
-            if kb is None:
-                raise ConfigError(
-                    "tool knowledge_search requires target.retriever.knowledge_base"
-                )
-            built.append(make_knowledge_search_tool(kb))
-        else:
-            available = "calculator, knowledge_search"
-            raise ConfigError(f"unknown tool {name!r}; available tools: {available}")
-    return built

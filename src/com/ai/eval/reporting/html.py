@@ -1,0 +1,221 @@
+"""Self-contained HTML dashboards for runs and A/B comparisons."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..domain import RunRecord, SampleResult
+from .formatting import (
+    delta_text,
+    fmt_time,
+    html_escape,
+    optional_pct,
+    optional_score,
+    pct,
+    score,
+    trace_lines,
+    truncate_text,
+)
+
+_HTML_STYLE = """
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+       margin: 0; background: #f5f7fb; color: #1c2430; }
+.container { max-width: 1180px; margin: 0 auto; padding: 32px 24px 64px; }
+h1 { font-size: 28px; margin: 0 0 6px; }
+h2 { font-size: 20px; margin: 32px 0 12px; }
+.sub { color: #64748b; margin-bottom: 24px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; }
+.card .label { color: #64748b; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.card .value { font-size: 22px; font-weight: 650; margin-top: 4px; }
+table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }
+th, td { padding: 9px 12px; border-bottom: 1px solid #eef2f7; text-align: left; font-size: 13px; vertical-align: top; }
+th { background: #f8fafc; color: #475569; font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+.pass { color: #15803d; font-weight: 600; }
+.fail { color: #b91c1c; font-weight: 600; }
+.alert { background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; padding: 12px 14px; border-radius: 10px; margin: 8px 0; }
+details { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
+summary { cursor: pointer; font-weight: 600; }
+pre { white-space: pre-wrap; word-break: break-word; background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px; font-size: 12px; overflow-x: auto; }
+code { background: #eef2f7; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+.muted { color: #64748b; }
+"""
+
+
+def render_html(run: RunRecord, results: list[SampleResult]) -> str:
+    summary = run.summary
+    if summary is None:
+        return (
+            "<!doctype html><html><body><h1>No summary</h1>"
+            f"<p>Run <code>{html_escape(run.id)}</code> has no summary.</p></body></html>"
+        )
+
+    cards = [
+        ("Samples", str(summary.total)),
+        ("Pass rate", pct(summary.pass_rate)),
+        ("Weighted score", score(summary.overall_score)),
+        ("Failed / skipped", f"{summary.failed} / {summary.skipped}"),
+        ("Avg latency", f"{summary.avg_latency_ms:.1f} ms"),
+        ("P95 latency", f"{summary.p95_latency_ms:.1f} ms"),
+        ("Tokens", f"{summary.total_tokens}"),
+        ("Cost", f"${summary.total_cost_usd:.6f}"),
+    ]
+    card_html = "".join(
+        f'<div class="card"><div class="label">{html_escape(label)}</div>'
+        f'<div class="value">{html_escape(value)}</div></div>'
+        for label, value in cards
+    )
+
+    alert_html = ""
+    if summary.alerts:
+        alert_html = "<h2>Alerts</h2>" + "".join(
+            f'<div class="alert"><strong>{html_escape(alert.level.upper())}</strong> - {html_escape(alert.message)}</div>'
+            for alert in summary.alerts
+        )
+
+    metric_rows = "".join(
+        "<tr>"
+        f"<td>{html_escape(metric.metric)}</td>"
+        f"<td>{html_escape(metric.evaluator)}</td>"
+        f"<td>{'yes' if metric.required else 'no'}</td>"
+        f"<td>{metric.count}</td>"
+        f"<td>{metric.passed}</td>"
+        f"<td>{pct(metric.pass_rate)}</td>"
+        f"<td>{score(metric.mean_score)}</td>"
+        "</tr>"
+        for metric in summary.metrics
+    )
+
+    failure_html = []
+    for sample in results:
+        if sample.passed:
+            continue
+        failed_metrics = [
+            metric.metric for metric in sample.metrics if not metric.passed
+        ]
+        trace = "\n".join(trace_lines(sample, limit=30))
+        failure_html.append(
+            "<details>"
+            f"<summary>{html_escape(sample.sample.id)} - {html_escape(sample.target.status)}</summary>"
+            f"<p><strong>Input:</strong><br>{html_escape(truncate_text(sample.sample.input, 1500))}</p>"
+            f"<p><strong>Expected:</strong><br><code>{html_escape(truncate_text(sample.sample.expected, 1500))}</code></p>"
+            f"<p><strong>Output:</strong><br>{html_escape(truncate_text(sample.target.output, 2000))}</p>"
+            + (
+                f"<p><strong>Error:</strong> <code>{html_escape(truncate_text(sample.target.error, 1000))}</code></p>"
+                if sample.target.error
+                else ""
+            )
+            + (
+                f"<p><strong>Failed metrics:</strong> {html_escape(', '.join(failed_metrics))}</p>"
+                if failed_metrics
+                else ""
+            )
+            + f"<h4>Trace</h4><pre>{html_escape(trace)}</pre></details>"
+        )
+
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Evaluation Report - {html_escape(run.task_name)}</title><style>{_HTML_STYLE}</style></head>
+<body><div class="container">
+<h1>AI Evaluation Report: {html_escape(run.task_name)}</h1>
+<div class="sub">Run <code>{html_escape(run.id)}</code> · target <strong>{html_escape(run.target_name)}</strong>
+ · status <strong>{html_escape(run.status)}</strong> · started {html_escape(fmt_time(summary.started_at))}
+ · duration {summary.duration_s:.2f}s</div>
+<div class="cards">{card_html}</div>
+{alert_html}
+<h2>Metrics</h2>
+<table><thead><tr><th>Metric</th><th>Evaluator</th><th>Required</th><th>Samples</th>
+<th>Passed</th><th>Pass rate</th><th>Mean score</th></tr></thead>
+<tbody>{metric_rows}</tbody></table>
+<h2>Failed samples ({sum(1 for item in results if not item.passed)})</h2>
+{"".join(failure_html) or '<p class="muted">All samples passed.</p>'}
+<p class="muted">Generated by xie-ai-eval. Full traces and metrics are stored in SQLite
+ and exported alongside this report.</p>
+</div></body></html>"""
+
+
+def render_comparison_html(comparison: dict[str, Any]) -> str:
+    """Self-contained HTML view of an A/B comparison."""
+
+    base = comparison["baseline"]
+    cand = comparison["candidate"]
+    summary = comparison["summary"]
+
+    cards = [
+        ("Baseline pass rate", pct(base["pass_rate"])),
+        ("Candidate pass rate", pct(cand["pass_rate"])),
+        ("Pass delta", delta_text(summary["pass_rate_delta"], percent=True)),
+        ("Baseline score", score(base["overall_score"])),
+        ("Candidate score", score(cand["overall_score"])),
+        ("Score delta", delta_text(summary["overall_score_delta"])),
+        (
+            "Improved / regressed",
+            f"{summary['improved_count']} / {summary['regressed_count']}",
+        ),
+        ("Verdict", summary["verdict"].upper()),
+    ]
+    card_html = "".join(
+        f'<div class="card"><div class="label">{html_escape(label)}</div>'
+        f'<div class="value">{html_escape(value)}</div></div>'
+        for label, value in cards
+    )
+
+    metric_rows = "".join(
+        "<tr>"
+        f"<td>{html_escape(metric['metric'])}</td>"
+        f"<td>{optional_pct(metric['baseline_pass_rate'])}</td>"
+        f"<td>{optional_pct(metric['candidate_pass_rate'])}</td>"
+        f"<td>{delta_text(metric['pass_rate_delta'], percent=True)}</td>"
+        f"<td>{optional_score(metric['baseline_mean_score'])}</td>"
+        f"<td>{optional_score(metric['candidate_mean_score'])}</td>"
+        f"<td>{delta_text(metric['mean_score_delta'])}</td>"
+        "</tr>"
+        for metric in comparison["metrics"]
+    )
+
+    def section(title: str, rows: list[dict[str, Any]], *, opened: bool = False) -> str:
+        if not rows:
+            return f'<h2>{html_escape(title)} (0)</h2><p class="muted">None.</p>'
+        blocks = []
+        for row in rows[:50]:
+            blocks.append(
+                f"<details{' open' if opened else ''}>"
+                f"<summary>{html_escape(row['sample_id'])}</summary>"
+                f"<p><strong>Input:</strong><br>{html_escape(truncate_text(row.get('input'), 1200))}</p>"
+                f"<p><strong>Expected:</strong><br><code>{html_escape(truncate_text(row.get('expected'), 1200))}</code></p>"
+                f"<p><strong>Baseline ({html_escape(row.get('baseline_status'))}):</strong><br>"
+                f"{html_escape(truncate_text(row.get('baseline_output'), 1600))}</p>"
+                f"<p><strong>Candidate ({html_escape(row.get('candidate_status'))}):</strong><br>"
+                f"{html_escape(truncate_text(row.get('candidate_output'), 1600))}</p>"
+                "</details>"
+            )
+        more = (
+            f'<p class="muted">... {len(rows) - 50} more in comparison.json.</p>'
+            if len(rows) > 50
+            else ""
+        )
+        return f"<h2>{html_escape(title)} ({len(rows)})</h2>{''.join(blocks)}{more}"
+
+    baseline_id = html_escape(base["run_id"])
+    candidate_id = html_escape(cand["run_id"])
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A/B Comparison - {html_escape(base["task_name"])}</title><style>{_HTML_STYLE}</style></head>
+<body><div class="container">
+<h1>A/B Comparison: {html_escape(base["task_name"])}</h1>
+<div class="sub">Baseline <code>{baseline_id}</code> ({html_escape(base["target_name"])})
+ vs candidate <code>{candidate_id}</code> ({html_escape(cand["target_name"])})</div>
+<div class="cards">{card_html}</div>
+<h2>Metric deltas</h2>
+<table><thead><tr><th>Metric</th><th>Baseline pass</th><th>Candidate pass</th><th>Pass delta</th>
+<th>Baseline score</th><th>Candidate score</th><th>Score delta</th></tr></thead>
+<tbody>{metric_rows}</tbody></table>
+{section("Regressed samples", comparison["regressed"], opened=True)}
+{section("Improved samples", comparison["improved"], opened=True)}
+{section("Added samples", comparison["added"])}
+{section("Removed samples", comparison["removed"])}
+<p class="muted">Generated by xie-ai-eval. See comparison.json for the full machine-readable diff.</p>
+</div></body></html>"""

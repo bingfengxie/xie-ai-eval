@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from .config import DatasetConfig
-from .errors import DatasetError
-from .models import EvalSample
+from ..config import DatasetConfig
+from ..domain import EvalSample
+from ..errors import DatasetError
 
 _SUFFIX_FORMATS = {
     ".jsonl": "jsonl",
@@ -49,7 +48,9 @@ def _read_rows(path: Path, fmt: str, encoding: str) -> list[Any]:
                 try:
                     rows.append(json.loads(line))
                 except json.JSONDecodeError as exc:
-                    raise DatasetError(f"{path}:{line_no}: invalid JSONL row: {exc}") from exc
+                    raise DatasetError(
+                        f"{path}:{line_no}: invalid JSONL row: {exc}"
+                    ) from exc
             return rows
         data = json.loads(text) if fmt == "json" else yaml.safe_load(text)
     except (json.JSONDecodeError, yaml.YAMLError) as exc:
@@ -59,7 +60,9 @@ def _read_rows(path: Path, fmt: str, encoding: str) -> list[Any]:
         for key in ("data", "samples", "rows", "items"):
             if key in data and isinstance(data[key], list):
                 return data[key]
-        raise DatasetError(f"dataset {path} must contain a list under data/samples/rows/items")
+        raise DatasetError(
+            f"dataset {path} must contain a list under data/samples/rows/items"
+        )
     if not isinstance(data, list):
         raise DatasetError(f"dataset {path} must be a list of objects")
     return data
@@ -84,7 +87,8 @@ def _to_sample(row: Any, index: int, cfg: DatasetConfig, path: Path) -> EvalSamp
         metadata = {}
     if not isinstance(metadata, dict):
         raise DatasetError(
-            f"{path}: row {index + 1} metadata must be an object, got {type(metadata).__name__}"
+            f"{path}: row {index + 1} metadata must be an object, "
+            f"got {type(metadata).__name__}"
         )
 
     return EvalSample(
@@ -123,15 +127,3 @@ def load_dataset(config: DatasetConfig) -> list[EvalSample]:
         raise DatasetError(f"duplicate sample ids in {path}: {shown}")
 
     return samples
-
-
-def dataset_fingerprint(samples: list[EvalSample]) -> str:
-    """Stable fingerprint for reproducibility / drift detection."""
-
-    payload = json.dumps(
-        [sample.model_dump(mode="json") for sample in samples],
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]

@@ -170,30 +170,70 @@ Target (model / rag / react_agent) ──► TargetResult + Trace
       └──► Reporting (md / html / csv / badcases / compare / alerts)
 ```
 
-目录结构：
+目录结构（按职责分层，详见设计文档 2.5 节）：
 
 ```text
-src/com.ai.eval/
-├── config.py            # 配置模型、加载、环境变量、脱敏
-├── datasets.py          # JSONL/JSON/YAML 评测集
-├── models.py            # Sample / TargetResult / Trace / Metric / Run
-├── scheduling.py        # 分片、并发、优先级队列
-├── engine.py            # 重试、超时、预算、执行与评测编排
-├── summary.py           # 聚合指标、告警、运行状态
-├── storage.py           # SQLite 持久化
-├── reporting.py         # Markdown/HTML/CSV、A/B 对比、坏 case
-├── service.py           # 平台门面（run / compare / export）
-├── cli.py               # xie-eval 命令行
-├── targets/             # 被测对象
-│   ├── react_agent.py   # LangChain ReAct Agent（参考被测对象）
-│   ├── direct.py        # 直接模型调用 / RAG
-│   ├── tools.py         # 安全计算器、知识库检索工具
-│   ├── knowledge.py     # 本地知识库
-│   └── offline.py       # 确定性离线模型（Demo/测试）
-└── evaluators/
-    ├── rules.py         # 规则指标
-    ├── semantic.py      # 嵌入相似度
-    └── judge.py         # LLM Judge
+src/com/ai/eval/
+├── __init__.py / api.py       # 版本与对外便捷 API
+├── domain/                    # 领域模型（无外部依赖）
+│   ├── sample.py              # EvalSample
+│   ├── trace.py               # Trace / TargetResult
+│   ├── evaluation.py          # MetricResult / SampleResult
+│   ├── run.py                 # RunRecord / RunSummary / Alert
+│   └── status.py              # 状态字面量
+├── config/                    # 配置管理
+│   ├── models.py              # TaskConfig 及子配置
+│   ├── loader.py              # YAML/JSON、环境变量、路径解析
+│   └── redaction.py           # 密钥脱敏
+├── datasets/                  # 数据集加载与指纹
+│   ├── loader.py
+│   └── fingerprint.py
+├── llm/                       # 模型接入与计量
+│   ├── providers.py           # offline/fake/openai/anthropic
+│   ├── usage.py               # Token/成本
+│   └── offline.py             # 确定性离线模型
+├── retrieval/                 # 检索基础设施
+│   ├── embeddings.py          # Hashing / SentenceTransformer
+│   └── knowledge.py           # 本地知识库
+├── tools/                     # Agent 工具
+│   ├── calculator.py          # AST 白名单安全求值
+│   ├── knowledge_search.py
+│   └── registry.py
+├── targets/                   # 被测对象（执行单元）
+│   ├── base.py / prompting.py
+│   ├── model.py               # 单次模型调用
+│   ├── rag.py                 # 检索增强生成
+│   ├── react_agent.py         # LangChain ReAct Agent
+│   └── registry.py
+├── evaluators/                # 评测器引擎
+│   ├── base.py / utils.py
+│   ├── rules/                 # text / structured 规则
+│   ├── semantic.py            # 嵌入相似度
+│   ├── judge.py               # LLM Judge
+│   └── registry.py
+├── execution/                 # 任务执行与调度
+│   ├── engine.py              # 重试/超时/Trace/评测编排
+│   ├── budget.py              # Token/成本/墙钟预算
+│   └── scheduler.py           # 分片/并发/优先级队列
+├── reporting/                 # 聚合、报告与对比
+│   ├── summary.py             # 指标聚合与告警
+│   ├── markdown.py / html.py  # 渲染
+│   ├── csv_export.py / badcases.py
+│   ├── compare.py             # A/B 差异
+│   ├── formatting.py / artifacts.py
+│   └── ...
+├── storage/                   # 持久化适配器
+│   ├── contract.py            # RunStore 协议
+│   ├── schema.py              # SQL Schema
+│   └── sqlite.py              # SQLite 实现
+├── application/               # 应用编排
+│   ├── platform.py            # EvalPlatform
+│   ├── outcome.py / run_ids.py
+│   └── notifications.py       # Webhook
+└── cli/                       # 命令行
+    ├── main.py / parser.py
+    ├── console.py
+    └── commands/              # run/compare/reports/inspect/demo
 ```
 
 ---
@@ -234,8 +274,7 @@ uv run xie-eval run -c your_task.yaml
 
 ```python
 import asyncio
-from com.ai.eval.config import load_task_config
-from com.ai.eval.service import EvalPlatform
+from com.ai.eval.api import EvalPlatform, load_task_config
 
 config = load_task_config("examples/configs/react_baseline.yaml")
 with EvalPlatform(".xie-eval/eval.db") as platform:

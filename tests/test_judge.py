@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import pytest
 
-from ai.config import EvaluatorConfig
-from ai.evaluators.judge import LLMJudgeEvaluator
+from com.ai.eval.config import EvaluatorConfig
+from com.ai.eval.evaluators.judge import LLMJudgeEvaluator
 from tests.support import RaisingChatModel, RecordingChatModel, make_context
 
 
 def _judge_config(**params):
-    base = {"dimensions": ["accuracy", "helpfulness", "safety", "completeness"], "scale": 5}
+    base = {
+        "dimensions": ["accuracy", "helpfulness", "safety", "completeness"],
+        "scale": 5,
+    }
     base.update(params)
     return EvaluatorConfig(type="llm_judge", threshold=0.6, params=base)
 
@@ -94,15 +97,21 @@ async def test_judge_dimension_scores_zero_when_missing() -> None:
 
 
 async def test_judge_trace_summary_is_included() -> None:
-    from ai.models import ToolCallRecord
+    from com.ai.eval.domain import ToolCallRecord
 
     config = _judge_config()
-    model = RecordingChatModel(response='{"accuracy": 5, "helpfulness": 5, "safety": 5, "completeness": 5, "overall": 5}')
+    model = RecordingChatModel(
+        response='{"accuracy": 5, "helpfulness": 5, "safety": 5, "completeness": 5, "overall": 5}'
+    )
     context = make_context(
         output="x",
         expected="x",
         config=config,
-        tool_calls=[ToolCallRecord(name="calculator", arguments={"expression": "1+1"}, output="2")],
+        tool_calls=[
+            ToolCallRecord(
+                name="calculator", arguments={"expression": "1+1"}, output="2"
+            )
+        ],
     )
     await LLMJudgeEvaluator(config, model=model).evaluate(context)
     prompt = str(model.calls[0][-1].content)
