@@ -71,10 +71,6 @@ def _resolve_paths(config: TaskConfig, base_dir: Path) -> TaskConfig:
 
     config.dataset.path = resolve(config.dataset.path)
     config.output_dir = resolve(config.output_dir)
-    if config.target.retriever is not None:
-        config.target.retriever.knowledge_base = resolve(
-            config.target.retriever.knowledge_base
-        )
     return config
 
 

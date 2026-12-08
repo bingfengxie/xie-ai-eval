@@ -1,4 +1,4 @@
-"""Evaluator engine: rules, embeddings and LLM judges."""
+"""Evaluator engine: rules and LLM judges."""
 
 from .base import BaseEvaluator, EvalContext
 from .judge import LLMJudgeEvaluator
@@ -12,14 +12,15 @@ from .rules import (
     RetrievalHitEvaluator,
     ToolCallEvaluator,
 )
-from .semantic import EmbeddingSimilarityEvaluator
 from .utils import extract_json, normalize_text
+
+# EmbeddingSimilarityEvaluator is optional — depends on sentence-transformers.
+# Import lazily via ``create_evaluator`` (see registry.py).
 
 __all__ = [
     "EVALUATOR_TYPES",
     "BaseEvaluator",
     "ContainsEvaluator",
-    "EmbeddingSimilarityEvaluator",
     "EvalContext",
     "ExactMatchEvaluator",
     "JSONSchemaEvaluator",

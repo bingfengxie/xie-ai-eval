@@ -4,22 +4,25 @@ build-backend = "hatchling.build"
 
 [project]
 name = "xie-ai-eval"
-version = "0.1.0"
-description = "xie-ai-eval: enterprise AI evaluation platform (MVP)"
+version = "0.2.0"
+description = "Cross-framework AI Agent evaluation platform (OpenTelemetry + HTTP)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Xie AI Eval Team" }]
 dependencies = [
-  "langchain>=1.0",
-  "langchain-core>=1.0",
   "pydantic>=2.7",
   "PyYAML>=6.0",
+  "httpx>=0.27",
+  "opentelemetry-api>=1.26",
+  "opentelemetry-sdk>=1.26",
+  "opentelemetry-exporter-otlp-proto-grpc>=1.26",
   "jsonschema>=4.22",
 ]
 
 [project.optional-dependencies]
-openai = ["langchain-openai>=0.2"]
+semantic = ["sentence-transformers>=3.0"]
+langchain = ["opentelemetry-instrumentation-langchain>=0.37"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
 
 [project.scripts]

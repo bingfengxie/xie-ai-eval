@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 
 from .commands.compare import cmd_compare
-from .commands.demo import cmd_demo
 from .commands.inspect import cmd_list_runs, cmd_show_run
 from .commands.reports import cmd_badcases, cmd_report
 from .commands.run import cmd_run
@@ -99,11 +98,5 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("run_id")
     show.add_argument("--json", action="store_true")
     show.set_defaults(func=cmd_show_run)
-
-    demo = subparsers.add_parser(
-        "demo", help="run the offline demo (baseline, candidate and RAG)"
-    )
-    demo.add_argument("--workdir", default="demo-output", help="demo working directory")
-    demo.set_defaults(func=cmd_demo)
 
     return parser

@@ -56,6 +56,8 @@ class JSONSchemaEvaluator(BaseEvaluator):
 
 
 class ToolCallEvaluator(BaseEvaluator):
+    """Check that expected tools were called (via TraceStep of kind TOOL)."""
+
     type = "tool_call"
 
     async def evaluate(self, context: EvalContext) -> MetricResult:
@@ -83,9 +85,10 @@ class ToolCallEvaluator(BaseEvaluator):
         if mode not in {"all", "any", "sequence"}:
             raise ConfigError("tool_call.params.mode must be all, any or sequence")
 
-        calls = context.result.trace.tool_calls
-        successful_names = [call.name for call in calls if call.error is None]
-        actual_names = [call.name for call in calls]
+        # Read TOOL steps from unified Trace
+        tool_steps = [s for s in context.result.trace.steps if s.kind == "TOOL"]
+        successful_names = [s.name for s in tool_steps if s.error is None]
+        actual_names = [s.name for s in tool_steps]
         matched_names: list[str] = []
         missing: list[str] = []
 
@@ -117,10 +120,11 @@ class ToolCallEvaluator(BaseEvaluator):
         argument_checks: list[dict[str, Any]] = []
         arguments_ok = True
         for tool_name, expected_args in expected_arguments.items():
-            candidates = [call for call in calls if call.name == tool_name]
+            candidates = [s for s in tool_steps if s.name == tool_name]
             ok = any(
-                all(
-                    call.arguments.get(key) == value
+                isinstance(call.input, dict)
+                and all(
+                    call.input.get(key) == value
                     for key, value in expected_args.items()
                 )
                 for call in candidates
@@ -160,6 +164,8 @@ class ToolCallEvaluator(BaseEvaluator):
 
 
 class RetrievalHitEvaluator(BaseEvaluator):
+    """Check that expected documents were retrieved (via TraceStep of kind RETRIEVER)."""
+
     type = "retrieval_hit"
     default_threshold = 1.0
 
@@ -181,11 +187,26 @@ class RetrievalHitEvaluator(BaseEvaluator):
         if not expected_ids:
             return self.result(0.0, "expected_doc_ids is empty")
 
+        # Read RETRIEVER steps from unified Trace
         limit = self.config.params.get("k")
-        retrieved = context.result.trace.retrieved
+        retriever_steps = [s for s in context.result.trace.steps if s.kind == "RETRIEVER"]
+        retrieved_ids: list[str] = []
+        for step in retriever_steps:
+            # step.output could be a list of docs, or attributes["doc_ids"]
+            if isinstance(step.output, list):
+                for item in step.output:
+                    if isinstance(item, dict) and "id" in item:
+                        retrieved_ids.append(str(item["id"]))
+                    elif isinstance(item, str):
+                        retrieved_ids.append(item)
+            elif "doc_ids" in step.attributes:
+                doc_ids = step.attributes["doc_ids"]
+                if isinstance(doc_ids, list):
+                    retrieved_ids.extend(str(d) for d in doc_ids)
+
         if isinstance(limit, int) and limit > 0:
-            retrieved = retrieved[:limit]
-        retrieved_ids = [doc.id for doc in retrieved]
+            retrieved_ids = retrieved_ids[:limit]
+
         hits = [doc_id for doc_id in expected_ids if doc_id in retrieved_ids]
         recall = len(hits) / len(expected_ids)
         return self.result(

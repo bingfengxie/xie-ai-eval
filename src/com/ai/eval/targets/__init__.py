@@ -1,15 +1,20 @@
-"""Systems under test and their registry."""
+"""Agent access-pattern implementations and their registry."""
 
 from .base import BaseTarget
-from .model import DirectModelTarget
-from .rag import RAGTarget
-from .react_agent import ReActAgentTarget
-from .registry import build_target
+from .registry import build_target, get_registered_types, register_target_type
+
+# Built-in implementations registered on import
+from .otel_target import OtelTarget
+from .http_target import HttpTarget
+
+register_target_type("otel", lambda cfg: OtelTarget(cfg))
+register_target_type("http", lambda cfg: HttpTarget(cfg))
 
 __all__ = [
     "BaseTarget",
-    "DirectModelTarget",
-    "RAGTarget",
-    "ReActAgentTarget",
+    "OtelTarget",
+    "HttpTarget",
     "build_target",
+    "register_target_type",
+    "get_registered_types",
 ]

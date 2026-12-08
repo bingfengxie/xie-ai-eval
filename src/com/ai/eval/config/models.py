@@ -42,41 +42,76 @@ class RetryConfig(_StrictModel):
 
 
 class ConcurrencyConfig(_StrictModel):
-    #: Logical shards; samples are round-robin distributed over shards.
     shards: int = Field(default=4, ge=1, le=1024)
-    #: Global ceiling of concurrently running samples across all shards.
     max_concurrency: int = Field(default=8, ge=1, le=1024)
 
 
-class RetrieverConfig(_StrictModel):
-    knowledge_base: str
-    top_k: int = Field(default=3, ge=1, le=100)
-    min_score: float = Field(default=0.0, ge=0.0, le=1.0)
-    embedder: dict[str, Any] = Field(
-        default_factory=lambda: {"provider": "hashing", "dimensions": 1024}
-    )
+# ---------------------------------------------------------------------------
+# Access-pattern configs  (otel / http)
+# ---------------------------------------------------------------------------
+
+
+class OtelConfig(_StrictModel):
+    """Config for an ``otel`` type Target.
+
+    In-process mode is the default — the Agent code imports
+    :func:`com.ai.eval.targets.otel_target.get_global_span_buffer` and
+    pushes spans into the buffer while running.  Optionally ``agent_runner``
+    can be supplied via ``options`` to drive the Agent from the platform
+    side.
+    """
+
+    service_name: str = ""
+    endpoint: str | None = None              # OTLP endpoint if needed
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+class HttpConfig(_StrictModel):
+    """Config for an ``http`` type Target (Agent-as-a-Service)."""
+
+    endpoint: str
+    method: str = "POST"
+    timeout_s: float = Field(default=60.0, gt=0)
+    headers: dict[str, str] = Field(default_factory=dict)
+    request_template: str | None = None
+    request_path: str | None = None
+    response_path: str = "$"
+    usage_path: str | None = None
+    trace_path: str | None = None
+    trace_mapping: dict[str, Any] | None = None
+    options: dict[str, Any] = Field(default_factory=dict)
 
 
 class TargetConfig(_StrictModel):
-    """Description of the system under test."""
+    """Description of the Agent under test.
 
-    type: Literal["model", "react_agent", "rag"]
+    ``type`` selects the access pattern.  Exactly one of ``otel`` / ``http``
+    must be supplied matching that type.
+    """
+
+    type: Literal["otel", "http"]
     name: str | None = None
-    provider: str = "offline"
-    model: str = "offline"
-    temperature: float = Field(default=0.0, ge=0.0, le=2.0)
-    system_prompt: str | None = None
-    prompt_template: str | None = None
-    tools: list[str] = Field(default_factory=lambda: ["calculator"])
-    max_steps: int = Field(default=6, ge=1, le=50)
-    retriever: RetrieverConfig | None = None
+    otel: OtelConfig | None = None
+    http: HttpConfig | None = None
     options: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def _check_rag(self) -> TargetConfig:
-        if self.type == "rag" and self.retriever is None:
-            raise ValueError("target.type=rag requires target.retriever")
+    def _exactly_one_access_pattern(self) -> TargetConfig:
+        if self.type == "otel" and self.otel is None:
+            # Allow options-only for programmatic use; YAML users must set otel:
+            pass
+        if self.type == "http" and self.http is None:
+            raise ValueError("target.type=http requires target.http")
         return self
+
+    def effective_options(self) -> dict[str, Any]:
+        """Flatten the sub-config into a single ``options`` dict consumed by Targets."""
+        opts: dict[str, Any] = dict(self.options)
+        if self.type == "otel" and self.otel is not None:
+            opts.update(self.otel.model_dump(exclude_none=True))
+        if self.type == "http" and self.http is not None:
+            opts.update(self.http.model_dump(exclude_none=True))
+        return opts
 
 
 class EvaluatorConfig(_StrictModel):
@@ -89,8 +124,6 @@ class EvaluatorConfig(_StrictModel):
 
 
 class AlertingConfig(_StrictModel):
-    #: metric name -> minimum pass rate (0..1).  The special key
-    #: ``overall_pass_rate`` checks the run-level pass rate.
     thresholds: dict[str, float] = Field(default_factory=dict)
     webhook_url: str | None = None
     fail_on_alert: bool = False
@@ -134,6 +167,4 @@ class TaskConfig(_StrictModel):
                     "give each evaluator an explicit name"
                 )
             seen.add(name)
-        if self.target.type == "rag" and self.target.retriever is None:
-            raise ValueError("target.type=rag requires target.retriever")
         return self

@@ -27,8 +27,8 @@ name: eval-${TASK_SUFFIX}
 dataset:
   path: data.jsonl
 target:
-  type: model
-  provider: offline
+  type: otel
+  otel: {service_name: my-agent}
 evaluators:
   - type: contains
 output_dir: out
@@ -47,7 +47,7 @@ def test_env_default_value(tmp_path: Path, monkeypatch) -> None:
         """
 name: "${ABSENT_VALUE:-fallback-name}"
 dataset: {path: data.jsonl}
-target: {type: model, provider: offline}
+target: {type: otel}
 evaluators: [{type: contains}]
 """,
     )
@@ -61,7 +61,7 @@ def test_missing_env_raises(tmp_path: Path, monkeypatch) -> None:
         """
 name: "${DEFINITELY_MISSING}"
 dataset: {path: data.jsonl}
-target: {type: model, provider: offline}
+target: {type: otel}
 evaluators: [{type: contains}]
 """,
     )
@@ -75,7 +75,7 @@ def test_unknown_top_level_key_rejected(tmp_path: Path) -> None:
         """
 name: bad
 dataset: {path: data.jsonl}
-target: {type: model, provider: offline}
+target: {type: otel}
 evaluators: [{type: contains}]
 typo_field: true
 """,
@@ -90,27 +90,13 @@ def test_duplicate_evaluator_names_rejected(tmp_path: Path) -> None:
         """
 name: dup
 dataset: {path: data.jsonl}
-target: {type: model, provider: offline}
+target: {type: otel}
 evaluators:
   - {type: contains}
   - {type: contains}
 """,
     )
     with pytest.raises(ConfigError, match="duplicate evaluator"):
-        load_task_config(config_path)
-
-
-def test_rag_requires_retriever(tmp_path: Path) -> None:
-    config_path = _write_config(
-        tmp_path / "task.yaml",
-        """
-name: rag
-dataset: {path: data.jsonl}
-target: {type: rag, provider: offline}
-evaluators: [{type: contains}]
-""",
-    )
-    with pytest.raises(ConfigError, match="retriever"):
         load_task_config(config_path)
 
 
@@ -130,7 +116,7 @@ def test_load_from_dict_resolves_relative_paths(tmp_path: Path) -> None:
         {
             "name": "dict-task",
             "dataset": {"path": "data.jsonl"},
-            "target": {"type": "model", "provider": "offline"},
+            "target": {"type": "otel"},
             "evaluators": [{"type": "contains"}],
             "output_dir": "artifacts",
         },
@@ -146,7 +132,7 @@ def test_budget_validation(tmp_path: Path) -> None:
         """
 name: bad-budget
 dataset: {path: data.jsonl}
-target: {type: model, provider: offline}
+target: {type: otel}
 evaluators: [{type: contains}]
 budget: {max_tokens: -5}
 """,

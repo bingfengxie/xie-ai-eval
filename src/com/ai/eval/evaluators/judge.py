@@ -1,17 +1,15 @@
-"""Structured LLM-as-a-judge evaluator."""
+"""Structured LLM-as-a-judge evaluator — HTTP-only, no LangChain dependency."""
 
 from __future__ import annotations
 
 import json
 from typing import Any
 
-from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+import httpx
 
-from ..config import EvaluatorConfig, TargetConfig
+from ..config import EvaluatorConfig
 from ..domain import MetricResult
 from ..errors import ConfigError, EvaluatorError
-from ..llm import build_chat_model, usage_from_messages
 from .base import BaseEvaluator, EvalContext
 from .utils import extract_json
 
@@ -40,34 +38,66 @@ def _as_text(value: Any) -> str:
 
 
 def _trace_summary(context: EvalContext) -> str:
+    """Summarise relevant span kinds (TOOL, GUARDRAIL, etc.) for the judge."""
     trace = context.result.trace
-    lines = []
-    if trace.tool_calls:
-        for call in trace.tool_calls:
-            status = "error" if call.error else "ok"
-            lines.append(
-                f"- {call.name}({json.dumps(call.arguments, ensure_ascii=False)}) "
-                f"-> {call.output if call.error is None else call.error} [{status}]"
-            )
-    if trace.retrieved:
-        lines.append("retrieved docs: " + ", ".join(doc.id for doc in trace.retrieved))
-    return "\n".join(lines) if lines else "(no tool calls or retrieval)"
+    lines: list[str] = []
+    for step in trace.steps:
+        if step.kind in ("TOOL", "RETRIEVER", "EMBEDDING") and step.error is None:
+            lines.append(f"- {step.kind} {step.name}: {step.output}")
+        elif step.error:
+            lines.append(f"- {step.kind} {step.name}: ERROR {step.error}")
+    return "\n".join(lines) if lines else "(no tool / retrieval activity recorded)"
+
+
+async def _http_chat(
+    *,
+    endpoint: str,
+    api_key: str,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    timeout_s: float = 60.0,
+) -> tuple[str, dict[str, int]]:
+    """Call an OpenAI-compatible /chat/completions endpoint.
+
+    Returns ``(response_text, {"prompt_tokens": ..., "completion_tokens": ...})``.
+    """
+    url = endpoint.rstrip("/") + "/chat/completions"
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": 0.0,
+    }
+    async with httpx.AsyncClient(timeout=timeout_s) as client:
+        resp = await client.post(
+            url,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+        )
+        resp.raise_for_status()
+    data = resp.json()
+    content = data["choices"][0]["message"]["content"]
+    usage = data.get("usage", {})
+    tokens = {
+        "prompt_tokens": int(usage.get("prompt_tokens", 0)),
+        "completion_tokens": int(usage.get("completion_tokens", 0)),
+    }
+    return content, tokens
 
 
 class LLMJudgeEvaluator(BaseEvaluator):
-    """Rubric-based, multi-dimension LLM judge.
-
-    The judge receives the sample input, reference (if any), candidate answer,
-    a compact execution trace and the rubric.  It must return structured JSON;
-    malformed output fails the metric instead of silently passing it.
-    """
+    """Rubric-based, multi-dimension LLM judge via HTTP API."""
 
     type = "llm_judge"
     default_threshold = 0.6
 
-    def __init__(
-        self, config: EvaluatorConfig, model: BaseChatModel | None = None
-    ) -> None:
+    def __init__(self, config: EvaluatorConfig) -> None:
         super().__init__(config)
         params = config.params
         dimensions = params.get(
@@ -82,19 +112,14 @@ class LLMJudgeEvaluator(BaseEvaluator):
         self.rubric = str(params.get("rubric", DEFAULT_RUBRIC))
         self.include_trace = bool(params.get("include_trace", True))
         self.max_candidate_chars = int(params.get("max_candidate_chars", 6000))
-        self.provider = str(params.get("provider", "offline"))
-        self.model_name = str(params.get("model", "offline-judge"))
 
-        if model is None:
-            model_config = TargetConfig(
-                type="model",
-                provider=self.provider,
-                model=self.model_name,
-                temperature=float(params.get("temperature", 0.0)),
-                options=dict(params.get("model_options", {})),
-            )
-            model = build_chat_model(model_config, role="judge")
-        self.model = model
+        # HTTP endpoint config (defaults to OpenAI; works with any OpenAI-compatible API)
+        self.endpoint = str(params.get("endpoint", "https://api.openai.com/v1"))
+        self.api_key = str(
+            params.get("api_key_env", "")  # read from env via loader
+            or ""
+        )
+        self.model_name = str(params.get("model", "gpt-4o-mini"))
 
     def _build_prompt(self, context: EvalContext) -> str:
         reference = _as_text(context.expected) or "(none)"
@@ -111,7 +136,7 @@ class LLMJudgeEvaluator(BaseEvaluator):
             ]
         )
         if self.include_trace:
-            parts.append(f"Execution trace (tool calls):\n{_trace_summary(context)}")
+            parts.append(f"Execution trace:\n{_trace_summary(context)}")
         parts.extend(
             [
                 f"Rubric:\n{self.rubric}",
@@ -132,20 +157,27 @@ class LLMJudgeEvaluator(BaseEvaluator):
         if not candidate.strip():
             return self.result(0.0, "candidate answer is empty", passed=False)
 
+        if not self.api_key:
+            return self.result(
+                0.0,
+                "llm_judge api_key not configured (set params.api_key_env or api_key)",
+                passed=False,
+            )
+
         prompt = self._build_prompt(context)
-        messages: list[BaseMessage] = [
-            SystemMessage(content=JUDGE_SYSTEM_PROMPT),
-            HumanMessage(content=prompt),
-        ]
         try:
-            response = await self.model.ainvoke(messages)
-            raw_text = str(response.content)
-            usage = usage_from_messages(messages, response)
+            raw_text, usage = await _http_chat(
+                endpoint=self.endpoint,
+                api_key=self.api_key,
+                model=self.model_name,
+                system_prompt=JUDGE_SYSTEM_PROMPT,
+                user_prompt=prompt,
+            )
         except Exception as exc:  # noqa: BLE001 - judge failure is a metric failure
             return self.result(
                 0.0,
                 f"judge model failed: {type(exc).__name__}: {exc}",
-                details={"error": str(exc), "provider": self.provider},
+                details={"error": str(exc), "endpoint": self.endpoint},
                 passed=False,
             )
 
@@ -155,7 +187,7 @@ class LLMJudgeEvaluator(BaseEvaluator):
             return self.result(
                 0.0,
                 f"judge returned invalid JSON: {exc}",
-                details={"raw": raw_text[:2000], "provider": self.provider},
+                details={"raw": raw_text[:2000], "endpoint": self.endpoint},
                 passed=False,
             )
         if not isinstance(parsed, dict):
@@ -197,9 +229,8 @@ class LLMJudgeEvaluator(BaseEvaluator):
                 "dimension_scores": dimension_scores,
                 "overall": overall_value,
                 "scale": self.scale,
-                "provider": self.provider,
                 "model": self.model_name,
-                "judge_tokens": usage.total_tokens,
+                "judge_tokens": usage["prompt_tokens"] + usage["completion_tokens"],
             },
             passed=normalized >= self.threshold,
         )

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from com.ai.eval.config import EvaluatorConfig
-from com.ai.eval.domain import RetrievedDoc, ToolCallRecord
+from com.ai.eval.domain import TargetTrace, TraceStep
 from com.ai.eval.errors import ConfigError, EvaluatorError
 from com.ai.eval.evaluators.rules import (
     ContainsEvaluator,
@@ -16,6 +16,26 @@ from com.ai.eval.evaluators.rules import (
 )
 from com.ai.eval.evaluators.utils import extract_json
 from tests.support import make_context
+
+
+def _tool_step(name: str, *, input: dict | None = None, output: Any = None, error: str | None = None) -> TraceStep:
+    return TraceStep(
+        step_id=f"tool-{name}",
+        kind="TOOL",
+        name=name,
+        input=input,
+        output=output,
+        error=error,
+    )
+
+
+def _retriever_step(doc_ids: list[str]) -> TraceStep:
+    return TraceStep(
+        step_id=f"retriever-{'-'.join(doc_ids)}",
+        kind="RETRIEVER",
+        name="knowledge_base",
+        attributes={"doc_ids": doc_ids},
+    )
 
 
 async def test_exact_match_normalizes_case_and_whitespace() -> None:
@@ -137,26 +157,20 @@ async def test_tool_call_all_pass_missing_and_arguments() -> None:
         },
     )
     evaluator = ToolCallEvaluator(config)
-    calls = [
-        ToolCallRecord(name="calculator", arguments={"expression": "2+2"}, output="4")
-    ]
-    metric = await evaluator.evaluate(
-        make_context(output="4", tool_calls=calls, config=config)
-    )
+    trace = TargetTrace(steps=[_tool_step("calculator", input={"expression": "2+2"}, output="4")])
+    context = make_context(output="4", trace=trace, config=config)
+    metric = await evaluator.evaluate(context)
     assert metric.passed is True
     assert metric.score == 1.0
 
-    wrong_args = [
-        ToolCallRecord(name="calculator", arguments={"expression": "3+3"}, output="6")
-    ]
-    metric = await evaluator.evaluate(
-        make_context(output="6", tool_calls=wrong_args, config=config)
-    )
+    trace_wrong = TargetTrace(steps=[_tool_step("calculator", input={"expression": "3+3"}, output="6")])
+    context_wrong = make_context(output="6", trace=trace_wrong, config=config)
+    metric = await evaluator.evaluate(context_wrong)
     assert metric.passed is False
 
-    missing = await evaluator.evaluate(
-        make_context(output="4", tool_calls=[], config=config)
-    )
+    trace_empty = TargetTrace()
+    context_empty = make_context(output="4", trace=trace_empty, config=config)
+    missing = await evaluator.evaluate(context_empty)
     assert missing.passed is False
     assert missing.details["missing"] == ["calculator"]
 
@@ -166,23 +180,23 @@ async def test_tool_call_sequence_and_failed_calls() -> None:
         type="tool_call", params={"expected_tools": ["a", "b"], "mode": "sequence"}
     )
     evaluator = ToolCallEvaluator(config)
-    ordered = [
-        ToolCallRecord(name="a"),
-        ToolCallRecord(name="x"),
-        ToolCallRecord(name="b"),
-    ]
+    trace_ordered = TargetTrace(steps=[
+        _tool_step("a"), _tool_step("x"), _tool_step("b")
+    ])
     assert (
-        await evaluator.evaluate(make_context(tool_calls=ordered, config=config))
+        await evaluator.evaluate(make_context(trace=trace_ordered, config=config))
     ).passed is True
 
-    out_of_order = [ToolCallRecord(name="b"), ToolCallRecord(name="a")]
+    trace_out_of_order = TargetTrace(steps=[_tool_step("b"), _tool_step("a")])
     assert (
-        await evaluator.evaluate(make_context(tool_calls=out_of_order, config=config))
+        await evaluator.evaluate(make_context(trace=trace_out_of_order, config=config))
     ).passed is False
 
-    failed_call = [ToolCallRecord(name="a", error="bad"), ToolCallRecord(name="b")]
+    trace_failed = TargetTrace(steps=[
+        _tool_step("a", error="bad"), _tool_step("b")
+    ])
     assert (
-        await evaluator.evaluate(make_context(tool_calls=failed_call, config=config))
+        await evaluator.evaluate(make_context(trace=trace_failed, config=config))
     ).passed is False
 
 
@@ -202,14 +216,12 @@ async def test_retrieval_hit_recall_and_k() -> None:
         threshold=0.5,
     )
     evaluator = RetrievalHitEvaluator(config)
-    docs = [
-        RetrievedDoc(id="d1", text="one"),
-        RetrievedDoc(id="d3", text="three"),
-        RetrievedDoc(id="d2", text="two"),
-    ]
+    trace = TargetTrace(steps=[
+        _retriever_step(["d1", "d3", "d2"]),
+    ])
     context = make_context(
         output="x",
-        retrieved=docs,
+        trace=trace,
         metadata={"expected_doc_ids": ["d1", "d2"]},
         config=config,
     )
@@ -230,9 +242,10 @@ async def test_retrieval_hit_uses_metadata_and_requires_expected() -> None:
     assert metric.score == 0.0
     assert "expected_doc_ids" in metric.reason
 
+    trace = TargetTrace(steps=[_retriever_step(["d1"])])
     metadata_context = make_context(
         output="x",
-        retrieved=[RetrievedDoc(id="d1", text="one")],
+        trace=trace,
         metadata={"expected_doc_ids": ["d1"]},
         config=config,
     )

@@ -1,4 +1,4 @@
-"""Contract implemented by every system under test."""
+"""Contract implemented by every Agent access pattern."""
 
 from __future__ import annotations
 
@@ -9,7 +9,12 @@ from ..domain import EvalSample, TargetResult
 
 
 class BaseTarget(ABC):
-    """Interface implemented by every system under test."""
+    """Interface for any way to run an external Agent and collect its trace.
+
+    Concrete subclass:
+      * :class:`OtelTarget`  — receive OpenTelemetry spans from the Agent process
+      * :class:`HttpTarget`  — call the Agent over HTTP and parse the response
+    """
 
     kind = "base"
 

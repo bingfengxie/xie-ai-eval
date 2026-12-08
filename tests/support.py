@@ -1,4 +1,4 @@
-"""Shared test helpers: fake chat models, targets and config builders."""
+"""Shared test helpers: fake targets and config builders."""
 
 from __future__ import annotations
 
@@ -7,9 +7,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
 from com.ai.eval.config import (
@@ -20,57 +17,20 @@ from com.ai.eval.config import (
 )
 from com.ai.eval.domain import (
     EvalSample,
-    RetrievedDoc,
     TargetResult,
     TargetTrace,
-    ToolCallRecord,
 )
 from com.ai.eval.evaluators.base import EvalContext
 from com.ai.eval.targets.base import BaseTarget
 
 
-class RecordingChatModel(BaseChatModel):
-    """Returns a fixed response and records every prompt."""
-
-    response: str = "ok"
-    calls: list[Any] = Field(default_factory=list)
-
-    @property
-    def _llm_type(self) -> str:
-        return "recording"
-
-    def _generate(
-        self,
-        messages: list[BaseMessage],
-        stop: list[str] | None = None,
-        run_manager: Any = None,
-        **kwargs: Any,
-    ) -> ChatResult:
-        self.calls.append(list(messages))
-        return ChatResult(
-            generations=[ChatGeneration(message=AIMessage(content=self.response))]
-        )
-
-
-class RaisingChatModel(BaseChatModel):
-    message: str = "boom"
-
-    @property
-    def _llm_type(self) -> str:
-        return "raising"
-
-    def _generate(
-        self,
-        messages: list[BaseMessage],
-        stop: list[str] | None = None,
-        run_manager: Any = None,
-        **kwargs: Any,
-    ) -> ChatResult:
-        raise RuntimeError(self.message)
-
-
 class FixedTarget(BaseTarget):
-    """Target that returns a deterministic result and tracks concurrency."""
+    """Target that returns a deterministic result and tracks concurrency.
+
+    We accept ``TargetConfig`` via the parent ``__init__`` and additionally
+    read deterministic behaviours from ``options`` (so tests remain
+    configuration-driven instead of subclassing).
+    """
 
     kind = "fixed"
 
@@ -85,7 +45,7 @@ class FixedTarget(BaseTarget):
         tracker: dict[str, Any] | None = None,
         error: str | None = None,
     ) -> None:
-        self.config = TargetConfig(type="model", provider="offline")
+        self.config = TargetConfig(type="otel", name="fixed-target", otel=None)
         self.name = "fixed-target"
         self.output = output
         self.tokens = tokens
@@ -111,10 +71,7 @@ class FixedTarget(BaseTarget):
                 error=self.error,
                 total_tokens=self.tokens,
                 cost_usd=self.cost,
-                trace=TargetTrace(
-                    steps=[],
-                    final_answer=self.output,
-                ),
+                trace=TargetTrace(final_answer=self.output),
             )
         finally:
             self.tracker["active"] -= 1
@@ -159,7 +116,7 @@ def make_task_config(
     payload: dict[str, Any] = {
         "name": "unit-task",
         "dataset": DatasetConfig(path=str(dataset_path)),
-        "target": target or TargetConfig(type="model", provider="offline"),
+        "target": target or TargetConfig(type="otel", name="unit"),
         "evaluators": evaluators or [EvaluatorConfig(type="contains")],
     }
     payload.update(overrides)
@@ -172,8 +129,7 @@ def make_context(
     expected: Any = None,
     config: EvaluatorConfig | None = None,
     metadata: dict[str, Any] | None = None,
-    tool_calls: list[ToolCallRecord] | None = None,
-    retrieved: list[RetrievedDoc] | None = None,
+    trace: TargetTrace | None = None,
     status: str = "success",
     error: str | None = None,
 ) -> EvalContext:
@@ -184,14 +140,10 @@ def make_context(
         expected=expected,
         metadata=metadata or {},
     )
-    trace = TargetTrace(
-        tool_calls=tool_calls or [],
-        retrieved=retrieved or [],
-    )
     result = TargetResult(
         sample_id="s1",
         output=output,
-        trace=trace,
+        trace=trace or TargetTrace(final_answer=output),
         status=status,  # type: ignore[arg-type]
         error=error,
     )

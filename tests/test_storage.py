@@ -6,11 +6,11 @@ from com.ai.eval.domain import (
     Alert,
     EvalSample,
     MetricResult,
-    RetrievedDoc,
     RunRecord,
     SampleResult,
     TargetResult,
     TargetTrace,
+    TraceStep,
 )
 from com.ai.eval.reporting import build_summary
 from com.ai.eval.storage import SQLiteStore
@@ -24,7 +24,14 @@ def _sample_result(sample_id: str = "s1", passed: bool = True) -> SampleResult:
         total_tokens=12,
         cost_usd=0.001,
         trace=TargetTrace(
-            retrieved=[RetrievedDoc(id="d1", text="doc", score=0.9)],
+            steps=[
+                TraceStep(
+                    step_id="retriever-d1",
+                    kind="RETRIEVER",
+                    name="kb",
+                    attributes={"doc_ids": ["d1"]},
+                )
+            ],
             final_answer="a" if passed else "b",
         ),
         attempts=2,
@@ -90,7 +97,7 @@ def test_save_and_load_run_with_samples_and_metrics(tmp_path: Path) -> None:
         result = results[0]
         assert result.sample.metadata == {"tag": "x"}
         assert result.target.attempts == 2
-        assert result.target.trace.retrieved[0].id == "d1"
+        assert result.target.trace.steps[0].attributes.get("doc_ids") == ["d1"]
         assert [metric.metric for metric in result.metrics] == [
             "answer_contains",
             "quality",

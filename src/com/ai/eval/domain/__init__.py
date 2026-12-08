@@ -2,7 +2,7 @@
 
 Sub-modules are grouped by meaning:
 - ``sample``     : dataset input
-- ``trace``      : execution trace and target result
+- ``trace``      : execution trace and target result (OpenTelemetry-aligned)
 - ``evaluation`` : evaluator verdicts
 - ``run``        : aggregated run summary and persisted run
 - ``status``     : lifecycle literals
@@ -12,14 +12,13 @@ from .evaluation import MetricResult, SampleResult
 from .run import Alert, MetricSummary, RunRecord, RunSummary
 from .sample import EvalSample
 from .status import RunStatus, SampleStatus
-from .trace import RetrievedDoc, TargetResult, TargetTrace, ToolCallRecord, TraceStep
+from .trace import TargetResult, TargetTrace, TraceStep
 
 __all__ = [
     "Alert",
     "EvalSample",
     "MetricResult",
     "MetricSummary",
-    "RetrievedDoc",
     "RunRecord",
     "RunStatus",
     "RunSummary",
@@ -27,6 +26,5 @@ __all__ = [
     "SampleStatus",
     "TargetResult",
     "TargetTrace",
-    "ToolCallRecord",
     "TraceStep",
 ]
