@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import Any, Callable
 
 from ..config import TargetConfig
 from ..errors import ConfigError
@@ -29,12 +29,16 @@ def get_registered_types() -> list[str]:
     return sorted(_TARGET_TYPES.keys())
 
 
-def build_target(config: TargetConfig) -> BaseTarget:
+def build_target(
+    config: TargetConfig, *, store: Any | None = None
+) -> BaseTarget:
     """Instantiate a Target from its config.type field.
 
     ``otel`` / ``http`` sub-configs are flattened into ``config.options``
     before calling the registered factory, so Target implementations only
-    need to read ``config.options``.
+    need to read ``config.options``.  When ``store`` is supplied it is passed
+    through the private ``_store`` option so collector targets can query
+    received OTLP traces from the same database as the evaluation run.
     """
     config.options = config.effective_options()
     factory = _TARGET_TYPES.get(config.type)
@@ -43,4 +47,9 @@ def build_target(config: TargetConfig) -> BaseTarget:
         raise ConfigError(
             f"unknown target type {config.type!r}; known types: {known}"
         )
-    return factory(config)
+    target = factory(config)
+    if store is not None:
+        attach = getattr(target, "attach_store", None)
+        if callable(attach):
+            attach(store)
+    return target

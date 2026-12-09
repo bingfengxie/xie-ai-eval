@@ -6,6 +6,7 @@ import argparse
 
 from .commands.compare import cmd_compare
 from .commands.inspect import cmd_list_runs, cmd_show_run
+from .commands.otel import cmd_otlp_server, cmd_show_trace, cmd_traces
 from .commands.reports import cmd_badcases, cmd_report
 from .commands.run import cmd_run
 
@@ -98,5 +99,33 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("run_id")
     show.add_argument("--json", action="store_true")
     show.set_defaults(func=cmd_show_run)
+
+    otlp = subparsers.add_parser(
+        "otlp-server", help="receive standard OTLP/HTTP traces and persist them"
+    )
+    otlp.add_argument("--host", default="0.0.0.0", help="bind host (default: 0.0.0.0)")
+    otlp.add_argument("--port", type=int, default=4318, help="bind port (default: 4318)")
+    otlp.add_argument(
+        "--path",
+        action="append",
+        dest="paths",
+        help="accepted trace path (repeatable, default: /v1/traces and /otel/v1/traces)",
+    )
+    otlp.add_argument("--auth-token", help="require this token on ingest/query requests")
+    otlp.add_argument("--auth-header", default="authorization")
+    otlp.add_argument("--auth-scheme", default="Bearer", help="prefix stripped from the auth header")
+    otlp.add_argument("--quiet", action="store_true", help="log only ingested batches")
+    otlp.set_defaults(func=cmd_otlp_server)
+
+    traces = subparsers.add_parser("traces", help="list received OTLP traces")
+    traces.add_argument("--limit", type=int, default=50)
+    traces.add_argument("--service", help="filter by service.name")
+    traces.add_argument("--json", action="store_true")
+    traces.set_defaults(func=cmd_traces)
+
+    show_trace = subparsers.add_parser("show-trace", help="inspect one received OTLP trace")
+    show_trace.add_argument("trace_id")
+    show_trace.add_argument("--json", action="store_true")
+    show_trace.set_defaults(func=cmd_show_trace)
 
     return parser

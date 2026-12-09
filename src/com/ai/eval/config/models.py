@@ -51,19 +51,77 @@ class ConcurrencyConfig(_StrictModel):
 # ---------------------------------------------------------------------------
 
 
+class OtelReceiverConfig(_StrictModel):
+    """Configuration for the built-in OTLP/HTTP receiver."""
+
+    host: str = "127.0.0.1"
+    port: int = Field(default=4318, ge=0, le=65535)
+    paths: list[str] = Field(
+        default_factory=lambda: ["/v1/traces", "/otel/v1/traces"]
+    )
+    auth_token: str | None = None
+    auth_header: str = "authorization"
+    auth_scheme: str = "Bearer"
+    auto_start: bool = True
+    db_path: str | None = None
+    max_body_bytes: int = Field(default=32 * 1024 * 1024, ge=1024)
+
+
+class OtelCorrelationConfig(_StrictModel):
+    """How incoming traces are matched to evaluation samples.
+
+    ``attribute`` mode looks for one of ``match_attributes`` on spans or
+    resources whose value equals the sample id / a value from sample metadata
+    or the agent command's JSON stdout.  ``claim`` mode consumes the oldest
+    unclaimed trace for the configured service.
+    """
+
+    mode: Literal["attribute", "claim"] = "attribute"
+    match_attributes: list[str] = Field(
+        default_factory=lambda: [
+            "xie_eval.sample_id",
+            "sample_id",
+            "eval.sample_id",
+            "session_id",
+            "thread_id",
+            "request_id",
+            "langsmith.metadata.sample_id",
+            "langsmith.metadata.session_id",
+            "langsmith.metadata.thread_id",
+            "langsmith.metadata.request_id",
+        ]
+    )
+    metadata_keys: list[str] = Field(
+        default_factory=lambda: ["trace_id", "session_id", "thread_id", "request_id"]
+    )
+    wait_for_status: Literal["any", "ok"] = "any"
+    allow_claim_fallback: bool = False
+
+
 class OtelConfig(_StrictModel):
     """Config for an ``otel`` type Target.
 
-    In-process mode is the default — the Agent code imports
+    In-process ``buffer`` mode is the default — the Agent code imports
     :func:`com.ai.eval.targets.otel_target.get_global_span_buffer` and
-    pushes spans into the buffer while running.  Optionally ``agent_runner``
-    can be supplied via ``options`` to drive the Agent from the platform
-    side.
+    pushes spans into the buffer while running.  ``collector`` mode receives
+    standard OTLP/HTTP spans (optionally starting the built-in receiver),
+    optionally triggers an agent command, then correlates the trace to the
+    current sample.
     """
 
     service_name: str = ""
     endpoint: str | None = None              # OTLP endpoint if needed
+    mode: Literal["buffer", "collector"] = "buffer"
+    db_path: str | None = None
+    receiver: OtelReceiverConfig | None = None
+    correlation: OtelCorrelationConfig | None = None
+    agent_command: str | list[str] | None = None
+    agent_cwd: str | None = None
+    agent_env: dict[str, str] = Field(default_factory=dict)
+    wait_timeout_s: float = Field(default=120.0, gt=0)
+    poll_interval_s: float = Field(default=0.25, gt=0)
     options: dict[str, Any] = Field(default_factory=dict)
+
 
 
 class HttpConfig(_StrictModel):

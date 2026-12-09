@@ -35,16 +35,15 @@ uv run xie-eval run -c examples/configs/http_mock.yaml
 
 ### OpenTelemetry 模式（LangChain / LangGraph / DeerFlow 2 / Pi / DeepSeek Harness）
 
-被测 Agent 进程加 instrumentation，评测平台配置 `type: otel`：
+两种接入方式：
+
+**1. 进程内 SpanBuffer**（默认，适合嵌入同一 Python 进程）
 
 ```yaml
-name: langgraph-weather-agent
-dataset: { path: datasets/weather.jsonl }
 target:
   type: otel
   otel:
     service_name: langgraph-weather-agent
-    # agent_command 或通过 programmatic agent_runner 接入
 ```
 
 Agent 端只需一行：
@@ -52,8 +51,50 @@ Agent 端只需一行：
 ```python
 from opentelemetry.instrumentation.langchain import LangChainInstrumentor
 LangChainInstrumentor().instrument()
-# 正常运行 Agent — OTel span 自动发送到平台
+# 正常运行 Agent — span 进入平台 SpanBuffer
 ```
+
+**2. 标准 OTLP/HTTP collector**（适合独立进程；act-agent 走这条路径）
+
+```yaml
+target:
+  type: otel
+  otel:
+    mode: collector
+    service_name: act-agent
+    db_path: .xie-eval/eval.db
+    receiver:
+      host: 127.0.0.1
+      port: 4318
+      paths: [/v1/traces, /otel/v1/traces]
+      auth_token: ${OTLP_TOKEN}        # 可选
+      auto_start: true
+    correlation:
+      mode: attribute                  # attribute | claim
+      wait_for_status: ok
+    agent_command: python examples/act_agent_live_driver.py
+```
+
+Agent 侧使用标准 OTLP/HTTP exporter 上报即可（默认 `http://127.0.0.1:4318/v1/traces`）：
+
+```python
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+# OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces
+```
+
+接收器也支持 protobuf / JSON / gzip，并接受 `Authorization: Bearer` 或 `x-api-key`。
+
+act-agent 接入：
+
+```bash
+export ACT_AGENT_OTEL_ENABLED=true
+export ACT_AGENT_OTEL_ENDPOINT=http://127.0.0.1:4318/v1/traces
+export ACT_AGENT_OTEL_HEADERS='authorization=Bearer <token>'   # 可选
+```
+
+act-agent 一次会话会拆出多条 trace（HTTP、登录、prepare_context、messages、resume）。
+示例配置使用 `wait_for_status: ok` 并优先选择 resume trace；`examples/act_agent_live_driver.py`
+会输出 `session_id` / `thread_id`，平台用它们与 `langsmith.metadata.session_id` 关联。
 
 ### HTTP API 模式（Coze / Dify / 任意 Agent Service）
 
@@ -126,6 +167,13 @@ uv run xie-eval badcases <run_id> -o regression.jsonl
 # 查询
 uv run xie-eval list-runs
 uv run xie-eval show-run <run_id> --json
+
+# 接收 OTLP/HTTP trace（默认 0.0.0.0:4318，路径 /v1/traces）
+uv run xie-eval otlp-server --port 4318 --auth-token "$OTLP_TOKEN"
+
+# 查询已接收的 trace
+uv run xie-eval traces --limit 20 --service act-agent
+uv run xie-eval show-trace <trace_id> --json
 ```
 
 默认数据库：`.xie-eval/eval.db`，可用全局参数 `--db` 指定。
@@ -148,7 +196,11 @@ target:
 
   otel:                              # type=otel 时
     service_name: my-agent
-    endpoint: http://localhost:4317  # OTLP 端点（可选）
+    mode: buffer                     # buffer（SpanBuffer）| collector（OTLP/HTTP）
+    endpoint: http://localhost:4318  # collector 模式的目标端点（可选）
+    db_path: .xie-eval/eval.db       # collector 模式落库位置
+    receiver: { host: 127.0.0.1, port: 4318, auto_start: true }
+    correlation: { mode: attribute, wait_for_status: ok }
 
   http:                              # type=http 时
     endpoint: https://api.acme.com/agent
@@ -308,6 +360,6 @@ uv run pytest          # 98 passed，全离线
 
 ## MVP 边界
 
-已落地：配置、数据集、OTel/HTTP 两种接入、OpenInference Trace、规则/嵌入/Judge、分片并发、优先级队列、重试/超时/预算、SQLite、Markdown/HTML/CSV、A/B 对比、坏 case 导出、阈值告警与 CI 退出码。
+已落地：配置、数据集、OTel/HTTP 两种接入、标准 OTLP/HTTP 接收与 trace 查询、OpenInference Trace、规则/嵌入/Judge、分片并发、优先级队列、重试/超时/预算、SQLite、Markdown/HTML/CSV、A/B 对比、坏 case 导出、阈值告警与 CI 退出码。
 
 暂未落地（设计文档给出扩展路径）：分布式执行、Web UI、多租户、人工标注闭环、Trace 可视化看板、实时运行监控、断点续跑、OpenTelemetry Collector 进程。

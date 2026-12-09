@@ -1,0 +1,85 @@
+name: act-agent-activity-create-live
+description: >
+  Drive a real act-agent over HTTP and evaluate the OTLP trace it exports.
+  Requires act-agent to export OTLP/HTTP to this platform (see
+  examples/act_agent_live_driver.py).
+
+dataset:
+  path: ../datasets/act_agent_activity.jsonl
+
+target:
+  type: otel
+  name: act-agent
+  otel:
+    service_name: act-agent
+    mode: collector
+    db_path: ../../.xie-eval/eval.db
+    receiver:
+      host: 127.0.0.1
+      port: 4318
+      paths: [/v1/traces, /otel/v1/traces]
+      auto_start: true
+    correlation:
+      mode: attribute
+      match_attributes:
+        - xie_eval.sample_id
+        - sample_id
+        - eval.sample_id
+        - session_id
+        - thread_id
+        - request_id
+        - langsmith.metadata.sample_id
+        - langsmith.metadata.session_id
+        - langsmith.metadata.thread_id
+        - langsmith.metadata.request_id
+      metadata_keys: [trace_id, session_id, thread_id, request_id]
+      wait_for_status: ok
+      allow_claim_fallback: false
+    # Real act-agent must emit native OTLP/HTTP:
+    #   ACT_AGENT_OTEL_ENABLED=true
+    #   ACT_AGENT_OTEL_ENDPOINT=http://127.0.0.1:4318/v1/traces
+    #   ACT_AGENT_OTEL_HEADERS=authorization=Bearer <token>   (when auth is on)
+    agent_command: python examples/act_agent_live_driver.py
+    agent_cwd: ../..
+    agent_env:
+      ACT_AGENT_URL: http://127.0.0.1:8088
+      ACT_AGENT_TENANT: default
+    wait_timeout_s: 180
+    poll_interval_s: 0.5
+
+evaluators:
+  - type: tool_call
+    name: activity_created
+    required: true
+    params:
+      mode: all
+  - type: contains
+    name: final_answer_fields
+    required: true
+    params:
+      mode: all
+      case_sensitive: false
+
+budget:
+  max_seconds: 600
+  max_tokens: 500000
+  max_cost_usd: 5.0
+  per_sample_timeout_s: 420
+
+concurrency:
+  shards: 1
+  max_concurrency: 1
+
+retries:
+  max_attempts: 1
+  initial_backoff_s: 0.05
+
+alerting:
+  thresholds:
+    activity_created: 1.0
+    final_answer_fields: 1.0
+    overall_pass_rate: 1.0
+  fail_on_alert: false
+
+output_dir: runs
+tags: [act-agent, activity, otel, live]

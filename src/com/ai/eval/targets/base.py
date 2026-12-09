@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import Any
 
 from ..config import TargetConfig
 from ..domain import EvalSample, TargetResult
@@ -21,6 +22,9 @@ class BaseTarget(ABC):
     def __init__(self, config: TargetConfig) -> None:
         self.config = config
         self.name = config.name or config.type
+
+    def attach_store(self, store: Any) -> None:
+        """Optionally receive the platform store (collector targets use it)."""
 
     @abstractmethod
     async def run(self, sample: EvalSample) -> TargetResult:

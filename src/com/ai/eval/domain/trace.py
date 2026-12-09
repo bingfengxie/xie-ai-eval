@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any
 
@@ -126,7 +127,7 @@ class TargetTrace(BaseModel):
         run_id: str = "",
         sample_id: str = "",
         agent_name: str = "",
-    ) -> "TargetTrace":
+    ) -> TargetTrace:
         """Build a TargetTrace from raw OTel span dicts.
 
         Each span dict is expected to follow the OpenTelemetry collector's JSON
@@ -145,16 +146,7 @@ class TargetTrace(BaseModel):
         # Pass 1: build TraceStep per span
         for span in spans:
             attrs: dict[str, Any] = span.get("attributes", {}) or {}
-            # OpenInference: "openinference.span.kind" or "gen_ai.span.kind"
-            kind = (
-                attrs.get("openinference.span.kind")
-                or attrs.get("gen_ai.span.kind")
-                or attrs.get("span.kind")
-                or "AGENT"
-            )
-            # Normalise case; allow snake_case input
-            kind = str(kind).upper().replace("_", "")
-            # Accept either "llm" or "LLM"
+            kind = _detect_kind(attrs)
 
             sid = span.get("span_id") or f"span-{len(trace.steps)}"
             psid = span.get("parent_span_id")
@@ -164,17 +156,32 @@ class TargetTrace(BaseModel):
             end_ns = int(span.get("end_time_unix_nano") or start_ns)
             duration_ms = (end_ns - start_ns) / 1e6
 
+            prompt_tokens = _first_int(
+                attrs,
+                "gen_ai.prompt_tokens",
+                "gen_ai.usage.input_tokens",
+                "gen_ai.usage.prompt_tokens",
+                "llm.token_count.prompt",
+            )
+            completion_tokens = _first_int(
+                attrs,
+                "gen_ai.completion_tokens",
+                "gen_ai.usage.output_tokens",
+                "gen_ai.usage.completion_tokens",
+                "llm.token_count.completion",
+            )
+
             step = TraceStep(
                 step_id=sid,
                 parent_step_id=psid or None,
                 kind=kind,
-                name=span.get("name", kind),
+                name=_span_name(span, attrs, kind),
                 start_time=start_ns,
                 duration_ms=duration_ms,
                 input=_pick_input(attrs),
                 output=_pick_output(attrs),
-                prompt_tokens=int(attrs.get("gen_ai.prompt_tokens", 0) or attrs.get("llm.token_count.prompt", 0) or 0),
-                completion_tokens=int(attrs.get("gen_ai.completion_tokens", 0) or attrs.get("llm.token_count.completion", 0) or 0),
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
                 error=span.get("status", {}).get("message") or None,
                 attributes=attrs,
             )
@@ -198,7 +205,7 @@ class TargetTrace(BaseModel):
         run_id: str = "",
         sample_id: str = "",
         agent_name: str = "",
-    ) -> "TargetTrace":
+    ) -> TargetTrace:
         """Build a TargetTrace from an HTTP Agent response (e.g. Coze, Dify).
 
         ``steps_path`` is a dotted / JSONPath-style key into ``response`` under
@@ -253,37 +260,181 @@ class TargetTrace(BaseModel):
 # Helpers
 # ---------------------------------------------------------------------------
 
+_KIND_ALIASES = {
+    "FUNCTION": "TOOL",
+    "FUNCTIONCALL": "TOOL",
+    "TOOLCALL": "TOOL",
+    "CHAT": "LLM",
+    "COMPLETION": "LLM",
+    "RUN": "CHAIN",
+    "GRAPH": "CHAIN",
+    "WORKFLOW": "CHAIN",
+    "PIPELINE": "CHAIN",
+}
+
+
+def _detect_kind(attrs: dict[str, Any]) -> str:
+    """Read the span kind from OpenInference, GenAI or LangSmith attributes."""
+
+    raw = (
+        attrs.get("openinference.span.kind")
+        or attrs.get("gen_ai.span.kind")
+        or attrs.get("span.kind")
+        or attrs.get("langsmith.span.kind")
+        or attrs.get("langsmith.run_type")
+    )
+    if raw is None:
+        return "AGENT"
+    kind = str(raw).upper().replace("_", "").replace("-", "").replace(" ", "")
+    return _KIND_ALIASES.get(kind, kind or "AGENT")
+
+
+def _span_name(span: dict[str, Any], attrs: dict[str, Any], kind: str) -> str:
+    if kind == "TOOL":
+        for key in ("gen_ai.tool.name", "tool.name", "langsmith.trace.name"):
+            if attrs.get(key):
+                return str(attrs[key])
+    return str(
+        span.get("name")
+        or attrs.get("langsmith.trace.name")
+        or attrs.get("gen_ai.operation.name")
+        or kind
+    )
+
+
+def _first_int(attrs: dict[str, Any], *keys: str) -> int:
+    for key in keys:
+        value = attrs.get(key)
+        if value is None:
+            continue
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
+def _maybe_json(value: Any) -> Any:
+    """Parse JSON-encoded strings emitted by LangSmith / OTel exporters."""
+    if isinstance(value, str):
+        text = value.strip()
+        if text[:1] in {"{", "["}:
+            try:
+                return json.loads(text)
+            except json.JSONDecodeError:
+                return value
+    return value
+
+
 def _pick_input(attrs: dict[str, Any]) -> Any:
     """Best-effort extraction of an LLM / tool step input from OTel attrs."""
-    for key in ("gen_ai.prompt", "gen_ai.input", "llm.input_messages", "tool.input"):
+    for key in (
+        "gen_ai.prompt",
+        "gen_ai.input",
+        "llm.input_messages",
+        "tool.input",
+        "input",
+    ):
         if key in attrs and attrs[key] is not None:
-            return attrs[key]
+            return _maybe_json(attrs[key])
     return None
 
 
 def _pick_output(attrs: dict[str, Any]) -> Any:
-    for key in ("gen_ai.completion", "gen_ai.output", "llm.output_messages", "tool.output"):
+    for key in (
+        "gen_ai.completion",
+        "gen_ai.output",
+        "llm.output_messages",
+        "tool.output",
+        "output",
+    ):
         if key in attrs and attrs[key] is not None:
-            return attrs[key]
+            return _maybe_json(attrs[key])
     return None
 
 
 def _derive_final_answer(steps: list[TraceStep]) -> str | None:
-    """Walk back through AGENT / LLM steps to pick the final text answer."""
-    # Prefer the last LLM step's completion output
-    for step in reversed(steps):
-        if step.kind in ("LLM", "AGENT") and step.output is not None:
-            if isinstance(step.output, str):
-                return step.output
-            if isinstance(step.output, list):
-                # Chat message format
-                for msg in reversed(step.output):
-                    if isinstance(msg, dict):
-                        text = msg.get("content") or msg.get("message", {}).get("content")
-                        if text:
-                            return text
-            break
+    """Pick the agent's final textual answer from the last LLM / AGENT / CHAIN step."""
+
+    for kinds in (("LLM",), ("AGENT",), ("CHAIN",)):
+        candidates = [step for step in steps if step.kind in kinds]
+        candidates.sort(key=lambda step: step.start_time)
+        for step in reversed(candidates):
+            text = _extract_text(step.output)
+            if text:
+                return text
     return None
+
+
+def _extract_text(value: Any) -> str | None:
+    value = _maybe_json(value)
+    if isinstance(value, str):
+        text = value.strip()
+        return text or None
+    if isinstance(value, dict):
+        for key in (
+            "content",
+            "text",
+            "answer",
+            "final_answer",
+            "output",
+            "result",
+            "response",
+        ):
+            if key in value:
+                text = _extract_text(value[key])
+                if text:
+                    return text
+        choices = value.get("choices")
+        if isinstance(choices, list):
+            for choice in reversed(choices):
+                if isinstance(choice, dict):
+                    text = _extract_text(choice.get("message") or choice)
+                    if text:
+                        return text
+        messages = value.get("messages")
+        if isinstance(messages, list):
+            text = _extract_from_messages(messages)
+            if text:
+                return text
+        generations = value.get("generations")
+        if isinstance(generations, list):
+            for generation in reversed(generations):
+                text = _extract_text(generation)
+                if text:
+                    return text
+        return None
+    if isinstance(value, list):
+        text = _extract_from_messages(value)
+        if text:
+            return text
+        for item in reversed(value):
+            text = _extract_text(item)
+            if text:
+                return text
+    return None
+
+
+def _extract_from_messages(messages: list[Any]) -> str | None:
+    for message in reversed(messages):
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role") or message.get("type") or "").lower()
+        if role in {"assistant", "ai", "model"}:
+            text = _extract_text(message.get("content", message))
+            if text:
+                return text
+    for message in reversed(messages):
+        if isinstance(message, dict):
+            text = _extract_text(message.get("content", message))
+            if text:
+                return text
+        elif isinstance(message, str):
+            text = message.strip()
+            if text:
+                return text
+    return None
+
 
 
 def _jsonpath_get(obj: Any, path: str) -> Any:

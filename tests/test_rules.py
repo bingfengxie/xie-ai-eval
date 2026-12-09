@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from com.ai.eval.config import EvaluatorConfig
@@ -27,6 +29,78 @@ def _tool_step(name: str, *, input: dict | None = None, output: Any = None, erro
         output=output,
         error=error,
     )
+
+
+async def test_tool_call_matches_nested_json_string_arguments() -> None:
+    product_activities = [
+        {
+            "poiId": "10002",
+            "skuId": "2222",
+            "upc": "yyyy",
+            "productDiscountJson": '{"price":0.7}',
+        },
+        {
+            "poiId": "10001",
+            "skuId": "1111",
+            "upc": "xxxx",
+            "productDiscountJson": '{"price":0.7}',
+        },
+    ]
+    step = _tool_step(
+        "create_big_activity_with_products",
+        input={
+            "name": "中秋节16",
+            "actType": 2,
+            "startTime": "2027-01-01T12:00",
+            "endTime": "2027-02-15T23:59",
+            "audienceScope": "ALL",
+            "budget": 1000,
+            "productActivitiesJson": json.dumps(
+                product_activities, ensure_ascii=False
+            ),
+        },
+    )
+    config = EvaluatorConfig(
+        type="tool_call",
+        params={
+            "mode": "all",
+            "expected_tools": ["create_big_activity_with_products"],
+            "expected_arguments": {
+                "create_big_activity_with_products": {
+                    "name": "中秋节16",
+                    "actType": 2,
+                    "startTime": "2027-01-01T12:00",
+                    "endTime": "2027-02-15T23:59",
+                    "audienceScope": "ALL",
+                    "budget": 1000,
+                    "productActivitiesJson": [
+                        {
+                            "poiId": "10002",
+                            "skuId": "2222",
+                            "upc": "yyyy",
+                            "productDiscountJson": {"price": 0.7},
+                        },
+                        {
+                            "poiId": "10001",
+                            "skuId": "1111",
+                            "upc": "xxxx",
+                            "productDiscountJson": {"price": 0.7},
+                        },
+                    ],
+                }
+            },
+        },
+    )
+    metric = await ToolCallEvaluator(config).evaluate(
+        make_context(
+            output="ok",
+            config=config,
+            trace=TargetTrace(steps=[step]),
+        )
+    )
+    assert metric.passed is True
+    assert metric.score == 1.0
+
 
 
 def _retriever_step(doc_ids: list[str]) -> TraceStep:

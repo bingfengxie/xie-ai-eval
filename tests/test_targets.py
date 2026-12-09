@@ -365,6 +365,57 @@ class TestTargetTraceOtelConversion:
         trace = TargetTrace.from_otel_spans("t1", spans)
         assert trace.steps[0].error == "timeout"
 
+    def test_langsmith_attributes_and_nested_outputs(self) -> None:
+        spans = [
+            {
+                "span_id": "root",
+                "name": "act-agent",
+                "start_time_unix_nano": 0,
+                "end_time_unix_nano": 5_000_000_000,
+                "attributes": {
+                    "langsmith.span.kind": "chain",
+                    "langsmith.metadata.session_id": "session-1",
+                },
+            },
+            {
+                "span_id": "tool",
+                "parent_span_id": "root",
+                "name": "execute_tool",
+                "start_time_unix_nano": 1_000_000_000,
+                "end_time_unix_nano": 2_000_000_000,
+                "attributes": {
+                    "langsmith.span.kind": "tool",
+                    "gen_ai.tool.name": "create_big_activity_with_products",
+                    "gen_ai.prompt": '{"name": "中秋节16", "budget": 1000}',
+                },
+            },
+            {
+                "span_id": "llm",
+                "parent_span_id": "root",
+                "name": "ChatOpenAI",
+                "start_time_unix_nano": 2_100_000_000,
+                "end_time_unix_nano": 4_900_000_000,
+                "attributes": {
+                    "langsmith.span.kind": "llm",
+                    "gen_ai.usage.input_tokens": 100,
+                    "gen_ai.usage.output_tokens": 20,
+                    "gen_ai.completion": (
+                        '{"generations": [[{"text": "已创建活动 中秋节16"}]]}'
+                    ),
+                },
+            },
+        ]
+        trace = TargetTrace.from_otel_spans("t1", spans)
+        assert [step.kind for step in trace.steps] == ["CHAIN", "TOOL", "LLM"]
+        tool = trace.steps[1]
+        assert tool.name == "create_big_activity_with_products"
+        assert tool.input == {"name": "中秋节16", "budget": 1000}
+        assert trace.final_answer == "已创建活动 中秋节16"
+        assert trace.steps[2].prompt_tokens == 100
+        assert trace.steps[2].completion_tokens == 20
+        assert trace.total_tokens() == 120
+
+
 
 # ---------------------------------------------------------------------------
 # TargetTrace.from_http_response tests

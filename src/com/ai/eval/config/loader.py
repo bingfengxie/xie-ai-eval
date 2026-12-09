@@ -71,6 +71,14 @@ def _resolve_paths(config: TaskConfig, base_dir: Path) -> TaskConfig:
 
     config.dataset.path = resolve(config.dataset.path)
     config.output_dir = resolve(config.output_dir)
+    otel = config.target.otel
+    if otel is not None:
+        if otel.db_path:
+            otel.db_path = resolve(otel.db_path)
+        if otel.agent_cwd:
+            otel.agent_cwd = resolve(otel.agent_cwd)
+        if otel.receiver is not None and otel.receiver.db_path:
+            otel.receiver.db_path = resolve(otel.receiver.db_path)
     return config
 
 

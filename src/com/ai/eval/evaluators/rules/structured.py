@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -15,6 +16,38 @@ from ..base import BaseEvaluator, EvalContext
 from ..utils import extract_json
 
 _NUMBER_RE = re.compile(r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+\-]?\d+)?")
+
+
+def _decode_json_string(value: Any) -> Any:
+    """Tool arguments often carry nested payloads as JSON strings."""
+    if isinstance(value, str):
+        text = value.strip()
+        if text[:1] in {"{", "["}:
+            try:
+                return json.loads(text)
+            except json.JSONDecodeError:
+                return value
+    return value
+
+
+def _value_matches(expected: Any, actual: Any) -> bool:
+    actual = _decode_json_string(actual)
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        return all(
+            key in actual and _value_matches(value, actual[key])
+            for key, value in expected.items()
+        )
+    if isinstance(expected, list) and isinstance(actual, list):
+        return len(expected) == len(actual) and all(
+            _value_matches(item, actual_item)
+            for item, actual_item in zip(expected, actual)
+        )
+    if isinstance(expected, bool) or isinstance(actual, bool):
+        return expected == actual
+    if isinstance(expected, (int, float)) and isinstance(actual, (int, float)):
+        return float(expected) == float(actual)
+    return expected == actual
+
 
 
 class JSONSchemaEvaluator(BaseEvaluator):
@@ -117,21 +150,34 @@ class ToolCallEvaluator(BaseEvaluator):
             names_ok = not missing
 
         expected_arguments = self.config.params.get("expected_arguments") or {}
+        if not expected_arguments:
+            metadata_args = context.sample.metadata.get("expected_arguments")
+            if isinstance(metadata_args, dict):
+                expected_arguments = metadata_args
         argument_checks: list[dict[str, Any]] = []
         arguments_ok = True
         for tool_name, expected_args in expected_arguments.items():
             candidates = [s for s in tool_steps if s.name == tool_name]
+            matched_inputs = [
+                _decode_json_string(call.input)
+                for call in candidates
+            ]
             ok = any(
-                isinstance(call.input, dict)
+                isinstance(call_input, dict)
                 and all(
-                    call.input.get(key) == value
+                    _value_matches(value, call_input.get(key))
                     for key, value in expected_args.items()
                 )
-                for call in candidates
+                for call_input in matched_inputs
             )
             arguments_ok = arguments_ok and ok
             argument_checks.append(
-                {"tool": tool_name, "expected": expected_args, "passed": ok}
+                {
+                    "tool": tool_name,
+                    "expected": expected_args,
+                    "actual": matched_inputs,
+                    "passed": ok,
+                }
             )
 
         if expected_arguments:

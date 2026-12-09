@@ -43,7 +43,44 @@ CREATE TABLE IF NOT EXISTS sample_metrics (
     FOREIGN KEY (run_id, sample_id) REFERENCES samples(run_id, sample_id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS otel_traces (
+    trace_id TEXT PRIMARY KEY,
+    service_name TEXT,
+    root_span_name TEXT,
+    start_time_unix_nano INTEGER NOT NULL DEFAULT 0,
+    end_time_unix_nano INTEGER NOT NULL DEFAULT 0,
+    duration_ms REAL NOT NULL DEFAULT 0,
+    span_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'ok',
+    resource_json TEXT NOT NULL DEFAULT '{}',
+    attributes_json TEXT NOT NULL DEFAULT '{}',
+    claimed_by_run TEXT,
+    claimed_sample_id TEXT,
+    received_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS otel_spans (
+    trace_id TEXT NOT NULL,
+    span_id TEXT NOT NULL,
+    parent_span_id TEXT,
+    name TEXT NOT NULL,
+    kind TEXT,
+    start_time_unix_nano INTEGER NOT NULL DEFAULT 0,
+    end_time_unix_nano INTEGER NOT NULL DEFAULT 0,
+    duration_ms REAL NOT NULL DEFAULT 0,
+    status_code INTEGER,
+    status_message TEXT,
+    attributes_json TEXT NOT NULL DEFAULT '{}',
+    resource_json TEXT NOT NULL DEFAULT '{}',
+    events_json TEXT NOT NULL DEFAULT '[]',
+    received_at REAL NOT NULL,
+    PRIMARY KEY (trace_id, span_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_metrics_metric ON sample_metrics(run_id, metric);
 CREATE INDEX IF NOT EXISTS idx_samples_passed ON samples(run_id, passed);
+CREATE INDEX IF NOT EXISTS idx_otel_traces_received ON otel_traces(received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_otel_traces_service ON otel_traces(service_name);
+CREATE INDEX IF NOT EXISTS idx_otel_spans_trace ON otel_spans(trace_id);
 """

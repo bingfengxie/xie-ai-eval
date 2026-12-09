@@ -74,10 +74,12 @@ class EvalPlatform:
         write_reports: bool = True,
     ) -> RunOutcome:
         samples = load_dataset(config.dataset)
-        target = build_target(config.target)
+        target = build_target(config.target, store=self.store)
         evaluators = create_evaluators(config.evaluators)
 
         run_id = run_id or generate_run_id(config.name)
+        if hasattr(target, "run_id"):
+            target.run_id = run_id
         started_at = time.time()
         stored_config = redact_config(config.model_dump(mode="json"))
         if output_dir is not None:
@@ -112,6 +114,10 @@ class EvalPlatform:
             run.finished_at = time.time()
             await asyncio.to_thread(self.store.save_run, run, [])
             raise
+        finally:
+            close = getattr(target, "close", None)
+            if callable(close):
+                close()
 
         finished_at = time.time()
         summary = build_summary(
