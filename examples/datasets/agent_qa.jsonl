@@ -1,8 +1,0 @@
-{"id": "math-01", "input": "What is 12 * 7?", "expected": "84", "metadata": {"expected_tools": ["calculator"], "category": "arithmetic"}}
-{"id": "math-02", "input": "What is 45 + 55?", "expected": "100", "metadata": {"expected_tools": ["calculator"], "category": "arithmetic"}}
-{"id": "math-03", "input": "What is 9 / 3?", "expected": "3", "metadata": {"expected_tools": ["calculator"], "category": "arithmetic"}}
-{"id": "math-04", "input": "What is 2 ** 10?", "expected": "1024", "metadata": {"expected_tools": ["calculator"], "category": "arithmetic"}}
-{"id": "kb-01", "input": "What is the capital of France?", "expected": "Paris", "metadata": {"expected_tools": ["knowledge_search"], "category": "knowledge"}}
-{"id": "kb-02", "input": "Who founded Acme Corp?", "expected": "Jane Doe", "metadata": {"expected_tools": ["knowledge_search"], "category": "knowledge"}}
-{"id": "kb-03", "input": "What is the refund window for Acme?", "expected": "30 days", "metadata": {"expected_tools": ["knowledge_search"], "category": "knowledge"}}
-{"id": "kb-04", "input": "Where is Acme Corp headquartered?", "expected": "Berlin", "metadata": {"expected_tools": ["knowledge_search"], "category": "knowledge"}}

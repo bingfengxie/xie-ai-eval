@@ -79,6 +79,7 @@ def main() -> int:
     tenant = os.environ.get("ACT_AGENT_TENANT", "default")
     username = os.environ.get("ACT_AGENT_USERNAME", "admin")
     password = os.environ.get("ACT_AGENT_PASSWORD", "admin123")
+    sample_id = os.environ.get("XIE_EVAL_SAMPLE_ID", "").strip()
     message = os.environ.get("XIE_EVAL_SAMPLE_INPUT", "").strip()
     metadata = json.loads(os.environ.get("XIE_EVAL_SAMPLE_METADATA") or "{}")
     confirmation = str(
@@ -97,6 +98,9 @@ def main() -> int:
         login.raise_for_status()
         token = login.json()["access_token"]
         auth = {"Authorization": f"Bearer {token}"}
+        if sample_id:
+            # act-agent maps this header to the `xie_eval.sample_id` span attr.
+            auth["X-Xie-Eval-Sample-Id"] = sample_id
 
         session_response = client.post(f"{base_url}/v1/sessions", headers=auth, json={})
         session_response.raise_for_status()

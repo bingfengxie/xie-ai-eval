@@ -16,25 +16,6 @@ from .rules import (
     ToolCallEvaluator,
 )
 
-# Semantic evaluator is optional (depends on sentence-transformers).
-# Import lazily so the registry works even without it installed.
-_optional_semantic: type[BaseEvaluator] | None = None
-
-
-def _get_semantic_evaluator() -> type[BaseEvaluator]:
-    global _optional_semantic
-    if _optional_semantic is None:
-        try:
-            from .semantic import EmbeddingSimilarityEvaluator  # noqa: WPS433
-        except ImportError as exc:
-            raise ConfigError(
-                "embedding_similarity evaluator requires sentence-transformers: "
-                "pip install xie-ai-eval[semantic]"
-            ) from exc
-        _optional_semantic = EmbeddingSimilarityEvaluator
-    return _optional_semantic
-
-
 EVALUATOR_TYPES: dict[str, type[BaseEvaluator]] = {
     "exact_match": ExactMatchEvaluator,
     "contains": ContainsEvaluator,
@@ -49,8 +30,6 @@ EVALUATOR_TYPES: dict[str, type[BaseEvaluator]] = {
 _ALIASES = {
     "exact": "exact_match",
     "match": "exact_match",
-    "semantic_similarity": "embedding_similarity",
-    "embedding": "embedding_similarity",
     "judge": "llm_judge",
     "retrieval_recall": "retrieval_hit",
 }
@@ -59,11 +38,9 @@ _ALIASES = {
 def create_evaluator(config: EvaluatorConfig) -> BaseEvaluator:
     key = config.type.strip().lower().replace("-", "_")
     key = _ALIASES.get(key, key)
-    if key == "embedding_similarity":
-        return _get_semantic_evaluator()(config)
     evaluator_type = EVALUATOR_TYPES.get(key)
     if evaluator_type is None:
-        available = ", ".join(sorted(EVALUATOR_TYPES) + ["embedding_similarity (optional)"])
+        available = ", ".join(sorted(EVALUATOR_TYPES))
         raise ConfigError(
             f"unknown evaluator type {config.type!r}; available: {available}"
         )

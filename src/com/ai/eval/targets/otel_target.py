@@ -30,14 +30,10 @@ from .base import BaseTarget
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_MATCH_ATTRIBUTES = [
-    "xie_eval.sample_id",
-    "sample_id",
-    "eval.sample_id",
+_DEFAULT_FALLBACK_ATTRIBUTES = [
     "session_id",
     "thread_id",
     "request_id",
-    "langsmith.metadata.sample_id",
     "langsmith.metadata.session_id",
     "langsmith.metadata.thread_id",
     "langsmith.metadata.request_id",
@@ -124,8 +120,15 @@ class OtelTarget(BaseTarget):
         receiver_cfg: dict[str, Any] = options.get("receiver") or {}
         correlation_cfg: dict[str, Any] = options.get("correlation") or {}
         self._receiver_cfg = receiver_cfg
-        self._match_attributes: list[str] = list(
-            correlation_cfg.get("match_attributes") or _DEFAULT_MATCH_ATTRIBUTES
+        self._sample_id_attribute = str(
+            correlation_cfg.get("sample_id_attribute") or "xie_eval.sample_id"
+        )
+        self._fallback_attributes: list[str] = list(
+            correlation_cfg.get("fallback_attributes")
+            or _DEFAULT_FALLBACK_ATTRIBUTES
+        )
+        self._fallback_after_s = max(
+            0.0, float(correlation_cfg.get("fallback_after_s", 5.0))
         )
         self._metadata_keys: list[str] = list(
             correlation_cfg.get("metadata_keys")
@@ -252,13 +255,18 @@ class OtelTarget(BaseTarget):
             or sample.metadata.get("trace_id")
             or sample.metadata.get("otel_trace_id")
         )
-        candidates = self._correlation_candidates(sample, runtime_info)
+        primary_candidates = self._primary_candidates(sample)
+        fallback_candidates = self._fallback_candidates(sample, runtime_info)
         deadline = started_at + self.wait_timeout_s
         trace: dict[str, Any] | None = None
 
         while True:
             trace = await self._lookup_trace(
-                explicit_trace_id, candidates, started_at, sample
+                explicit_trace_id,
+                primary_candidates,
+                fallback_candidates,
+                started_at,
+                sample,
             )
             if trace is not None:
                 break
@@ -309,26 +317,34 @@ class OtelTarget(BaseTarget):
             cost_usd=trace_model.total_cost(),
         )
 
-    def _correlation_candidates(
+    def _primary_candidates(self, sample: EvalSample) -> dict[str, str]:
+        value = str(sample.id).strip()
+        if not value:
+            return {}
+        return {self._sample_id_attribute: value}
+
+    def _fallback_candidates(
         self, sample: EvalSample, runtime_info: dict[str, Any]
     ) -> dict[str, str]:
-        values: set[str] = {str(sample.id)}
+        values: set[str] = set()
         for key in self._metadata_keys:
             for source in (sample.metadata, runtime_info):
                 value = source.get(key)
                 if value is not None and not isinstance(value, (dict, list)):
-                    values.add(str(value))
+                    text = str(value).strip()
+                    if text:
+                        values.add(text)
         return {
             attribute: value
-            for attribute in self._match_attributes
+            for attribute in self._fallback_attributes
             for value in values
-            if value
         }
 
     async def _lookup_trace(
         self,
         explicit_trace_id: str | None,
-        candidates: dict[str, str],
+        primary_candidates: dict[str, str],
+        fallback_candidates: dict[str, str],
         started_at: float,
         sample: EvalSample,
     ) -> dict[str, Any] | None:
@@ -353,23 +369,24 @@ class OtelTarget(BaseTarget):
                 service_name=self.service_name or None,
             )
 
-        if candidates:
-            trace = await asyncio.to_thread(
-                store.find_otel_trace,
-                candidates,
-                service_name=self.service_name or None,
-                run_id=self.run_id,
-                sample_id=sample.id,
-            )
-            if self._acceptable(trace):
-                claimed = await asyncio.to_thread(
-                    store.claim_otel_trace,
-                    str(trace["trace_id"]),
-                    run_id=self.run_id,
-                    sample_id=sample.id,
-                )
-                if claimed or trace.get("claimed_by_run") in {None, "", self.run_id}:
-                    return trace
+        if self._correlation_mode == "attribute":
+            # Phase 1: exact sample id.  If a trace with this sample id exists
+            # but is not acceptable yet (e.g. the HITL preview trace is marked
+            # error), keep waiting for the later /resume trace instead of
+            # falling back and risking a stale session match.
+            primary_trace = await self._find_trace(primary_candidates)
+            if primary_trace is not None:
+                if not self._acceptable(primary_trace):
+                    return None
+                return await self._claim_if_free(primary_trace, sample)
+
+            # Phase 2: only after a grace period, fall back to session/thread.
+            elapsed = asyncio.get_running_loop().time() - started_at
+            if elapsed >= self._fallback_after_s:
+                fallback_trace = await self._find_trace(fallback_candidates)
+                if fallback_trace is not None and self._acceptable(fallback_trace):
+                    return await self._claim_if_free(fallback_trace, sample)
+
         if self._allow_claim_fallback:
             return await asyncio.to_thread(
                 store.claim_next_otel_trace,
@@ -377,6 +394,31 @@ class OtelTarget(BaseTarget):
                 sample_id=sample.id,
                 service_name=self.service_name or None,
             )
+        return None
+
+    async def _find_trace(
+        self, candidates: dict[str, str]
+    ) -> dict[str, Any] | None:
+        if not candidates:
+            return None
+        return await asyncio.to_thread(
+            self.store.find_otel_trace,
+            candidates,
+            service_name=self.service_name or None,
+            run_id=self.run_id,
+        )
+
+    async def _claim_if_free(
+        self, trace: dict[str, Any], sample: EvalSample
+    ) -> dict[str, Any] | None:
+        claimed = await asyncio.to_thread(
+            self.store.claim_otel_trace,
+            str(trace["trace_id"]),
+            run_id=self.run_id,
+            sample_id=sample.id,
+        )
+        if claimed or trace.get("claimed_by_run") in {None, "", self.run_id}:
+            return trace
         return None
 
     def _acceptable(self, trace: dict[str, Any] | None) -> bool:

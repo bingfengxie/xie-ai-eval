@@ -14,9 +14,6 @@ from .rules import (
 )
 from .utils import extract_json, normalize_text
 
-# EmbeddingSimilarityEvaluator is optional — depends on sentence-transformers.
-# Import lazily via ``create_evaluator`` (see registry.py).
-
 __all__ = [
     "EVALUATOR_TYPES",
     "BaseEvaluator",

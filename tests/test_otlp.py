@@ -228,21 +228,55 @@ def test_receiver_accepts_gzip_json_and_optional_auth(tmp_path) -> None:
         store.close()
 
 
-def _collector_config(**overrides) -> TargetConfig:
+def _collector_config(
+    *, wait_for_status: str = "ok", fallback_after_s: float = 5.0
+) -> TargetConfig:
     otel = OtelConfig(
         service_name="act-agent",
         mode="collector",
         receiver=OtelReceiverConfig(auto_start=False),
-        correlation=OtelCorrelationConfig(wait_for_status="ok"),
+        correlation=OtelCorrelationConfig(
+            wait_for_status=wait_for_status,
+            fallback_after_s=fallback_after_s,
+        ),
         wait_timeout_s=0.3,
         poll_interval_s=0.02,
     )
-    payload = {"type": "otel", "name": "act-agent", "otel": otel}
-    payload.update(overrides)
-    return TargetConfig.model_validate(payload)
+    return TargetConfig.model_validate(
+        {"type": "otel", "name": "act-agent", "otel": otel}
+    )
 
 
-def _save_trace(store: SQLiteStore, trace_id: str, *, sample_id: str, status_code: int = 1) -> None:
+def _save_trace(
+    store: SQLiteStore,
+    trace_id: str,
+    *,
+    sample_id: str,
+    status_code: int = 1,
+    include_sample_id: bool = True,
+    session_id: str | None = None,
+) -> None:
+    root_attributes: dict = {
+        "langsmith.metadata.session_id": session_id or f"session-{sample_id}",
+    }
+    if include_sample_id:
+        root_attributes["xie_eval.sample_id"] = sample_id
+    tool_attributes: dict = {
+        "openinference.span.kind": "TOOL",
+        "langsmith.span.kind": "tool",
+        "gen_ai.tool.name": "create_big_activity_with_products",
+        "gen_ai.prompt": json.dumps({"name": "中秋节16"}),
+    }
+    llm_attributes: dict = {
+        "langsmith.span.kind": "llm",
+        "gen_ai.usage.input_tokens": 100,
+        "gen_ai.usage.output_tokens": 20,
+        "gen_ai.completion": json.dumps(
+            {"messages": [{"type": "ai", "content": "已创建活动 中秋节16"}]}
+        ),
+    }
+    if include_sample_id:
+        tool_attributes["xie_eval.sample_id"] = sample_id
     store.save_otel_spans(
         [
             {
@@ -252,10 +286,7 @@ def _save_trace(store: SQLiteStore, trace_id: str, *, sample_id: str, status_cod
                 "name": "act-agent",
                 "start_time_unix_nano": 1_000_000_000,
                 "end_time_unix_nano": 3_000_000_000,
-                "attributes": {
-                    "xie_eval.sample_id": sample_id,
-                    "langsmith.metadata.session_id": f"session-{sample_id}",
-                },
+                "attributes": root_attributes,
                 "resource": {"service.name": "act-agent"},
                 "status": {"code": status_code, "message": ""},
             },
@@ -266,13 +297,7 @@ def _save_trace(store: SQLiteStore, trace_id: str, *, sample_id: str, status_cod
                 "name": "create_big_activity_with_products",
                 "start_time_unix_nano": 1_100_000_000,
                 "end_time_unix_nano": 2_800_000_000,
-                "attributes": {
-                    "openinference.span.kind": "TOOL",
-                    "langsmith.span.kind": "tool",
-                    "gen_ai.tool.name": "create_big_activity_with_products",
-                    "xie_eval.sample_id": sample_id,
-                    "gen_ai.prompt": json.dumps({"name": "中秋节16"}),
-                },
+                "attributes": tool_attributes,
                 "resource": {"service.name": "act-agent"},
                 "status": {"code": 1, "message": ""},
             },
@@ -283,14 +308,7 @@ def _save_trace(store: SQLiteStore, trace_id: str, *, sample_id: str, status_cod
                 "name": "ChatOpenAI",
                 "start_time_unix_nano": 1_200_000_000,
                 "end_time_unix_nano": 2_700_000_000,
-                "attributes": {
-                    "langsmith.span.kind": "llm",
-                    "gen_ai.usage.input_tokens": 100,
-                    "gen_ai.usage.output_tokens": 20,
-                    "gen_ai.completion": json.dumps(
-                        {"messages": [{"type": "ai", "content": "已创建活动 中秋节16"}]}
-                    ),
-                },
+                "attributes": llm_attributes,
                 "resource": {"service.name": "act-agent"},
                 "status": {"code": 1, "message": ""},
             },
@@ -352,6 +370,62 @@ async def test_collector_switches_to_ok_trace_when_it_arrives(tmp_path) -> None:
         target.close()
     assert result.status == "success"
     assert "中秋节16" in result.output
+    store.close()
+
+
+async def test_collector_prefers_exact_sample_id_over_session_fallback(tmp_path) -> None:
+    store = SQLiteStore(tmp_path / "eval.db")
+    primary_id = "a1" * 16
+    fallback_id = "b2" * 16
+    _save_trace(store, primary_id, sample_id="s-p", session_id="sess-shared")
+    # More recent trace that only carries session_id must not win.
+    _save_trace(
+        store,
+        fallback_id,
+        sample_id="other",
+        include_sample_id=False,
+        session_id="sess-shared",
+    )
+    target = build_target(_collector_config(fallback_after_s=0), store=store)
+    target.run_id = "run-p"
+    try:
+        result = await target.run(
+            EvalSample(
+                id="s-p", input="新建活动", metadata={"session_id": "sess-shared"}
+            )
+        )
+    finally:
+        target.close()
+
+    assert result.status == "success"
+    assert store.get_otel_trace(primary_id)["claimed_by_run"] == "run-p"
+    assert store.get_otel_trace(fallback_id)["claimed_by_run"] is None
+    store.close()
+
+
+async def test_collector_falls_back_to_session_id(tmp_path) -> None:
+    store = SQLiteStore(tmp_path / "eval.db")
+    trace_id = "b3" * 16
+    _save_trace(
+        store,
+        trace_id,
+        sample_id="other",
+        include_sample_id=False,
+        session_id="sess-only",
+    )
+    target = build_target(_collector_config(fallback_after_s=0), store=store)
+    target.run_id = "run-f"
+    try:
+        result = await target.run(
+            EvalSample(
+                id="s-f", input="新建活动", metadata={"session_id": "sess-only"}
+            )
+        )
+    finally:
+        target.close()
+
+    assert result.status == "success"
+    assert store.get_otel_trace(trace_id)["claimed_by_run"] == "run-f"
     store.close()
 
 

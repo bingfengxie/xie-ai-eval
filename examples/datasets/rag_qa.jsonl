@@ -1,4 +1,0 @@
-{"id": "rag-01", "input": "What is the capital of France?", "expected": "Paris", "metadata": {"expected_doc_ids": ["doc-france"]}}
-{"id": "rag-02", "input": "Who founded Acme Corp?", "expected": "Jane Doe", "metadata": {"expected_doc_ids": ["doc-founder"]}}
-{"id": "rag-03", "input": "What is the refund window for Acme?", "expected": "30 days", "metadata": {"expected_doc_ids": ["doc-refund"]}}
-{"id": "rag-04", "input": "Where is Acme Corp headquartered?", "expected": "Berlin", "metadata": {"expected_doc_ids": ["doc-hq"]}}

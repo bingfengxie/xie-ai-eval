@@ -21,17 +21,15 @@ target:
       auto_start: true
     correlation:
       mode: attribute
-      match_attributes:
-        - xie_eval.sample_id
-        - sample_id
-        - eval.sample_id
+      sample_id_attribute: xie_eval.sample_id
+      fallback_attributes:
         - session_id
         - thread_id
         - request_id
-        - langsmith.metadata.sample_id
         - langsmith.metadata.session_id
         - langsmith.metadata.thread_id
         - langsmith.metadata.request_id
+      fallback_after_s: 5
       metadata_keys: [trace_id, session_id, thread_id, request_id]
       wait_for_status: ok
       allow_claim_fallback: false

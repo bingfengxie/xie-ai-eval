@@ -4,11 +4,11 @@
 
 - **两种接入模式覆盖 7 种主流框架**：OpenTelemetry（LangChain / LangGraph / DeerFlow 2 / Pi / DeepSeek Harness）和 HTTP API（Coze / Dify / 任意 Agent-as-a-Service）。新建 Agent 接入评测**仅需写 YAML 配置，零 Python 代码**。
 - **OpenInference 对齐的完整 Trace**：10 种 span kind（LLM / TOOL / AGENT / RETRIEVER / EMBEDDING / RERANKER / CHAIN / GUARDRAIL / EVALUATOR / PROMPT），每个 span 自动记录耗时、Token、成本、错误。
-- **三类评测器**：规则指标（Exact / Contains / Regex / JSON Schema / Tool Call / Retrieval Hit / Numeric）、嵌入相似度（可选）、LLM Judge 多维打分（HTTP-only）。
+- **两类评测器**：规则指标（Exact / Contains / Regex / JSON Schema / Tool Call / Retrieval Hit / Numeric）、LLM Judge 多维打分（HTTP-only）。
 - **A/B 对比**：基线 vs 候选，自动列出进步、退化、新增、移除样本，并生成 HTML 对比看板。
 - **坏 case 闭环**：一键导出可回归 JSONL，报告含失败样本与完整 Trace。
 - **成本与稳定性**：分片并发、优先级队列、重试退避、单样本超时、Token / 成本 / 墙钟预算熔断、阈值告警。
-- **离线可测**：98 个测试全部离线运行，无需 API Key、无需网络。
+- **离线可测**：111 个测试全部离线运行，无需 API Key、无需网络。
 
 > 详细设计见 [docs/技术方案设计文档.md](docs/技术方案设计文档.md)。
 
@@ -22,11 +22,11 @@
 # 1. 安装依赖（含测试）
 uv sync --extra dev
 
-# 2. 运行测试（98 passed，全离线）
+# 2. 运行测试（111 passed，全离线）
 uv run pytest
 
-# 3. 跑通一个 HTTP Agent Mock 评测（需先写好 YAML 配置）
-uv run xie-eval run -c examples/configs/http_mock.yaml
+# 3. 跑通 act-agent OTel 评测示例
+uv run xie-eval run -c examples/configs/act_agent_otel.yaml
 ```
 
 ---
@@ -71,7 +71,10 @@ target:
       auto_start: true
     correlation:
       mode: attribute                  # attribute | claim
-      wait_for_status: ok
+      sample_id_attribute: xie_eval.sample_id   # 主键：精确匹配 sample.id
+      fallback_attributes: [session_id, thread_id, request_id]
+      fallback_after_s: 5              # 主键等不到才兜底
+      wait_for_status: ok              # 跳过 HITL 预览产生的 error trace
     agent_command: python examples/act_agent_live_driver.py
 ```
 
@@ -93,8 +96,9 @@ export ACT_AGENT_OTEL_HEADERS='authorization=Bearer <token>'   # 可选
 ```
 
 act-agent 一次会话会拆出多条 trace（HTTP、登录、prepare_context、messages、resume）。
-示例配置使用 `wait_for_status: ok` 并优先选择 resume trace；`examples/act_agent_live_driver.py`
-会输出 `session_id` / `thread_id`，平台用它们与 `langsmith.metadata.session_id` 关联。
+`examples/act_agent_live_driver.py` 会在 `/messages` 和 `/resume` 请求上带
+`X-Xie-Eval-Sample-Id: <sample_id>`，act-agent 将其映射为 `xie_eval.sample_id` span 属性；
+平台优先按该属性精确关联，只有主键等待超时后才回退到 `session_id` / `thread_id`。
 
 ### HTTP API 模式（Coze / Dify / 任意 Agent Service）
 
@@ -146,6 +150,107 @@ target:
 
 ---
 
+## OTLP 数据流转与评测触发
+
+### 关联规则（优先级从高到低）
+
+1. 显式 `sample.metadata.trace_id` / agent 命令 stdout 输出的 `trace_id`；
+2. **精确匹配** `sample_id_attribute`（默认 `xie_eval.sample_id`）== `sample.id`；
+3. 主键等待超过 `fallback_after_s`（默认 5s）后，回退到 `session_id` / `thread_id` / `request_id`
+   （含 `langsmith.metadata.*`）；
+4. `correlation.mode: claim` 或 `allow_claim_fallback: true` 时，按接收顺序认领最老的未认领 trace。
+
+`wait_for_status: ok` 用于跳过 act-agent HITL 预览阶段被标记为 error 的 trace，等 `/resume` 的成功 trace。
+
+### 数据流
+
+```text
+测试集 sample
+  │  xie-eval run -c task.yaml
+  ▼
+OtelTarget(collector)
+  │  ① 按需启动 OTLP receiver（或连接已启动的 4318）
+  │  ② 执行 agent_command，注入 XIE_EVAL_SAMPLE_ID / INPUT / METADATA
+  ▼
+act-agent / 被测 Agent
+  │  ③ 请求头 X-Xie-Eval-Sample-Id → span 属性 xie_eval.sample_id
+  │  ④ 标准 OTLP/HTTP protobuf → POST http://127.0.0.1:4318/v1/traces
+  ▼
+OTLP receiver
+  │  ⑤ 解码 protobuf / JSON / gzip
+  ▼
+SQLite（otel_traces / otel_spans）
+  │  ⑥ 轮询、按 sample_id 精确关联、必要时 session 兜底、claim
+  ▼
+TargetTrace → Evaluators → SampleResult
+  │  ⑦ 写入 runs / samples / sample_metrics
+  ▼
+报告产物（output_dir）：report.md/html、metrics.csv、samples.csv、badcases.jsonl
+```
+
+### 触发命令
+
+**离线可重复流程**（内置 OTLP emitter，不依赖 act-agent）：
+
+```bash
+cd /Users/xiebingfeng/pythonSpaces/xie-ai-eval
+uv run xie-eval run -c examples/configs/act_agent_otel.yaml
+```
+
+**真实 act-agent 流程**：
+
+```bash
+# 1. 启动 act-mcp 工具服务（ActivityMCP 仓库，默认 8090）
+# 2. 启动 act-agent，打开原生 OTLP 上报
+cd /Users/xiebingfeng/pythonSpaces/ActivityMCP/act-agent
+ACT_AGENT_OTEL_ENABLED=true \
+ACT_AGENT_OTEL_ENDPOINT=http://127.0.0.1:4318/v1/traces \
+ACT_AGENT_OTEL_HEADERS='authorization=Bearer <token>' \
+.venv/bin/python -m uvicorn act_agent.main:app --host 0.0.0.0 --port 8088
+
+# 3.（可选）独立启动接收器；配置里 receiver.auto_start=true 时可省略
+cd /Users/xiebingfeng/pythonSpaces/xie-ai-eval
+uv run xie-eval otlp-server --port 4318 --auth-token <token>
+
+# 4. 触发评测：逐条读取测试集、驱动 act-agent、接收 trace、评测并出报告
+uv run xie-eval run -c examples/configs/act_agent_live.yaml
+```
+
+`examples/act_agent_live.yaml` 通过 `agent_command: python examples/act_agent_live_driver.py`
+驱动 act-agent：登录 → 创建会话 → 发 `/messages` → 确认 `/resume`。每个样本都会带上
+`X-Xie-Eval-Sample-Id`，因此接收端可以用 `xie_eval.sample_id` 精确关联。
+
+### 默认收录与存放位置
+
+- **trace 数据**：SQLite `.xie-eval/eval.db`（可由 `--db` 覆盖）
+  - `otel_traces`：`trace_id`、`service.name`、root span、开始/结束时间、耗时、span 数、
+    status、resource/attributes JSON、`claimed_by_run`、`claimed_sample_id`、`received_at`
+  - `otel_spans`：`span_id`、`parent_span_id`、name、kind、时间、status、attributes JSON
+    （含 `xie_eval.sample_id`、`langsmith.*`、`gen_ai.*`）、resource JSON、events JSON
+  - 默认会把 span attributes 原样落库，因此会收录 `gen_ai.prompt` / `gen_ai.completion`、
+    工具入参/出参等完整内容（可能含 Prompt、模型输出和业务数据），当前未做字段级脱敏；
+    生产环境需按数据分级配置脱敏或保留期。
+  - 原始 OTLP 二进制不落库，落库的是解码后的规范化 span；trace 可用
+    `uv run xie-eval traces` / `show-trace <trace_id>` 或 HTTP `/api/traces` 查询。
+- **评测结果**：SQLite 的 `runs` / `samples` / `sample_metrics`。
+- **报告产物**：由 YAML 的 `output_dir` 决定，默认相对配置文件目录解析；
+  `examples/configs/act_agent_live.yaml` 的 `output_dir: runs` 会落到
+  `examples/configs/runs/<timestamp>-<task>-<hash>/`，包含 `report.md`、`report.html`、
+  `metrics.csv`、`samples.csv`、`badcases.jsonl`。
+
+> 为什么真实验证产物在 `/private/tmp/act_native_runs/`：那次验证是两步：
+> 1. 先运行 `examples/act_agent_live_driver.py` 驱动真实 act-agent，得到 `session_id`；
+> 2. 再用临时 YAML `/tmp/act_native_eval.yaml` 执行：
+>    `uv run xie-eval --db .xie-eval/eval.db run -c /tmp/act_native_eval.yaml --json`。
+>
+> 该临时 YAML 写的是 `dataset: /tmp/act_native_dataset.jsonl`、
+> `output_dir: /tmp/act_native_runs`，macOS 上 `/tmp` 实际指向 `/private/tmp`。
+> 目录由配置的 `output_dir` 决定，不是代码默认值。仓库内的
+> `examples/configs/act_agent_live.yaml` 已经把“驱动 act-agent + 评测”合并成一条命令，
+> 正常触发会落到 `examples/configs/runs/<run_id>/`。
+
+---
+
 ## CLI
 
 ```bash
@@ -186,7 +291,7 @@ uv run xie-eval show-trace <trace_id> --json
 name: my-agent-v1
 
 dataset:
-  path: datasets/agent_qa.jsonl
+  path: ../datasets/act_agent_activity.jsonl   # 相对配置文件目录
   # format: jsonl | json | yaml（默认按后缀推断）
   # limit: 100                       # 限制评测集大小
   # id_field / input_field / ...     # 字段名映射
@@ -200,7 +305,12 @@ target:
     endpoint: http://localhost:4318  # collector 模式的目标端点（可选）
     db_path: .xie-eval/eval.db       # collector 模式落库位置
     receiver: { host: 127.0.0.1, port: 4318, auto_start: true }
-    correlation: { mode: attribute, wait_for_status: ok }
+    correlation:
+      mode: attribute
+      sample_id_attribute: xie_eval.sample_id
+      fallback_attributes: [session_id, thread_id, request_id]
+      fallback_after_s: 5
+      wait_for_status: ok
 
   http:                              # type=http 时
     endpoint: https://api.acme.com/agent
@@ -273,7 +383,7 @@ Target（接入层）
 
 TargetResult + TargetTrace
       │
-      ├──► EvaluatorEngine（规则 / 嵌入 / LLM Judge）
+      ├──► EvaluatorEngine（规则 / LLM Judge）
       ├──► SQLiteStore（runs / samples / sample_metrics）
       └──► Reporting（Markdown / HTML / CSV / Badcases / Compare / Alerts）
 ```
@@ -304,9 +414,8 @@ src/com/ai/eval/
 ├── evaluators/                  # 评测器引擎
 │   ├── base.py / utils.py
 │   ├── rules/                   # text / structured 规则评测
-│   ├── semantic.py              # 嵌入相似度（可选依赖）
 │   ├── judge.py                 # LLM Judge（HTTP-only，无 LangChain 依赖）
-│   └── registry.py              # 注册表 + 延迟加载 optional 评测器
+│   └── registry.py              # 评测器注册表
 ├── execution/                   # 任务执行与调度
 │   ├── engine.py                # 重试/超时/预算/评测编排
 │   ├── budget.py                # Token/成本/墙钟熔断
@@ -351,7 +460,7 @@ with EvalPlatform(".xie-eval/eval.db") as platform:
 ## 测试
 
 ```bash
-uv run pytest          # 98 passed，全离线
+uv run pytest          # 111 passed，全离线
 ```
 
 覆盖配置校验、数据集边界、规则评测、Target 接入（Otel / HTTP）、Trace 转换、并发调度、重试/超时/预算、SQLite 持久化、报告与 A/B 对比。
@@ -360,6 +469,6 @@ uv run pytest          # 98 passed，全离线
 
 ## MVP 边界
 
-已落地：配置、数据集、OTel/HTTP 两种接入、标准 OTLP/HTTP 接收与 trace 查询、OpenInference Trace、规则/嵌入/Judge、分片并发、优先级队列、重试/超时/预算、SQLite、Markdown/HTML/CSV、A/B 对比、坏 case 导出、阈值告警与 CI 退出码。
+已落地：配置、数据集、OTel/HTTP 两种接入、标准 OTLP/HTTP 接收与 trace 查询、OpenInference Trace、规则/Judge、分片并发、优先级队列、重试/超时/预算、SQLite、Markdown/HTML/CSV、A/B 对比、坏 case 导出、阈值告警与 CI 退出码。
 
 暂未落地（设计文档给出扩展路径）：分布式执行、Web UI、多租户、人工标注闭环、Trace 可视化看板、实时运行监控、断点续跑、OpenTelemetry Collector 进程。

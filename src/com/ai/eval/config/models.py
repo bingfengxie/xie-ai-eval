@@ -70,27 +70,35 @@ class OtelReceiverConfig(_StrictModel):
 class OtelCorrelationConfig(_StrictModel):
     """How incoming traces are matched to evaluation samples.
 
-    ``attribute`` mode looks for one of ``match_attributes`` on spans or
-    resources whose value equals the sample id / a value from sample metadata
-    or the agent command's JSON stdout.  ``claim`` mode consumes the oldest
-    unclaimed trace for the configured service.
+    Correlation is intentionally two-phase:
+
+    1. **Primary** — exact match on ``sample_id_attribute`` (default
+       ``xie_eval.sample_id``) against ``sample.id``.  act-agent maps the
+       ``X-Xie-Eval-Sample-Id`` request header to this span attribute.
+    2. **Fallback** — after ``fallback_after_s`` seconds without a primary
+       trace, match ``fallback_attributes`` (session / thread / request ids)
+       against sample metadata or the agent command's JSON stdout.
+
+    ``claim`` mode consumes the oldest unclaimed trace for the configured
+    service and is kept for agents that cannot expose any correlation id.
     """
 
     mode: Literal["attribute", "claim"] = "attribute"
-    match_attributes: list[str] = Field(
+    sample_id_attribute: str = "xie_eval.sample_id"
+    fallback_attributes: list[str] = Field(
         default_factory=lambda: [
-            "xie_eval.sample_id",
-            "sample_id",
-            "eval.sample_id",
             "session_id",
             "thread_id",
             "request_id",
-            "langsmith.metadata.sample_id",
             "langsmith.metadata.session_id",
             "langsmith.metadata.thread_id",
             "langsmith.metadata.request_id",
         ]
     )
+    fallback_after_s: float = Field(default=5.0, ge=0)
+    # Deprecated: retained only so older configs still load.  The priority
+    # fields above are authoritative.
+    match_attributes: list[str] = Field(default_factory=list)
     metadata_keys: list[str] = Field(
         default_factory=lambda: ["trace_id", "session_id", "thread_id", "request_id"]
     )

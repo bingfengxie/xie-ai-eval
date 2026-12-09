@@ -21,7 +21,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-semantic = ["sentence-transformers>=3.0"]
 langchain = ["opentelemetry-instrumentation-langchain>=0.37"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
 
