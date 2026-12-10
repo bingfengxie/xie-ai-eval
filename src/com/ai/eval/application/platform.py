@@ -130,6 +130,17 @@ class EvalPlatform:
             progress=progress,
         )
         engine.run_id = run_id
+
+        def close_target() -> None:
+            close = getattr(target, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    logger.exception(
+                        "target close failed run_id=%s task=%s", run.id, run.task_name
+                    )
+
         try:
             results = await engine.run(samples)
         except Exception as exc:
@@ -137,65 +148,83 @@ class EvalPlatform:
             run.error = f"{type(exc).__name__}: {exc}"
             run.finished_at = time.time()
             logger.exception("run failed run_id=%s task=%s", run.id, run.task_name)
-            await asyncio.to_thread(self.store.save_run, run, [])
-            logger.info(
-                "run persisted (failed) run_id=%s status=%s error=%s",
-                run.id,
-                run.status,
-                run.error,
-            )
+            try:
+                await asyncio.to_thread(self.store.save_run, run, [])
+                logger.info(
+                    "run persisted (failed) run_id=%s status=%s error=%s",
+                    run.id,
+                    run.status,
+                    run.error,
+                )
+            finally:
+                close_target()
             raise
-        finally:
-            close = getattr(target, "close", None)
-            if callable(close):
-                close()
 
-        finished_at = time.time()
-        summary = build_summary(
-            results,
-            metric_metas_from_config(config.evaluators),
-            thresholds=config.alerting.thresholds,
-            started_at=started_at,
-            finished_at=finished_at,
-        )
-        run.summary = summary
-        run.finished_at = finished_at
-        run.status = derive_run_status(summary)
-        logger.info(
-            "evaluation finished run_id=%s task=%s status=%s passed=%d/%d "
-            "pass_rate=%.4f score=%.4f tokens=%d cost_usd=%.6f duration_s=%.3f",
-            run.id,
-            run.task_name,
-            run.status,
-            summary.passed,
-            summary.total,
-            summary.pass_rate,
-            summary.overall_score,
-            summary.total_tokens,
-            summary.total_cost_usd,
-            summary.duration_s,
-        )
-        await asyncio.to_thread(self.store.save_run, run, results)
-        logger.info(
-            "run persisted (completed) run_id=%s samples=%d metrics=%d",
-            run.id,
-            len(results),
-            sum(len(result.metrics) for result in results),
-        )
-
-        artifacts: dict[str, str] = {}
-        if write_reports:
-            artifacts = await asyncio.to_thread(
-                write_run_artifacts,
-                run,
+        try:
+            finished_at = time.time()
+            summary = build_summary(
                 results,
-                Path(output_dir) if output_dir is not None else Path(config.output_dir),
+                metric_metas_from_config(config.evaluators),
+                thresholds=config.alerting.thresholds,
+                started_at=started_at,
+                finished_at=finished_at,
+            )
+            run.summary = summary
+            run.finished_at = finished_at
+            run.status = derive_run_status(summary)
+            logger.info(
+                "evaluation finished run_id=%s task=%s status=%s passed=%d/%d "
+                "pass_rate=%.4f score=%.4f tokens=%d cost_usd=%.6f duration_s=%.3f",
+                run.id,
+                run.task_name,
+                run.status,
+                summary.passed,
+                summary.total,
+                summary.pass_rate,
+                summary.overall_score,
+                summary.total_tokens,
+                summary.total_cost_usd,
+                summary.duration_s,
+            )
+            # Persist results before closing the target/receiver: a stuck
+            # receiver shutdown must never discard a completed evaluation.
+            await asyncio.to_thread(self.store.save_run, run, results)
+            logger.info(
+                "run persisted (completed) run_id=%s samples=%d metrics=%d",
+                run.id,
+                len(results),
+                sum(len(result.metrics) for result in results),
             )
 
-        if summary.alerts and config.alerting.webhook_url:
-            await notify_webhook(self.webhook_sender, config.alerting.webhook_url, run)
+            artifacts: dict[str, str] = {}
+            if write_reports:
+                try:
+                    artifacts = await asyncio.to_thread(
+                        write_run_artifacts,
+                        run,
+                        results,
+                        Path(output_dir)
+                        if output_dir is not None
+                        else Path(config.output_dir),
+                    )
+                except Exception:
+                    # Results are already persisted; a reporting bug must not
+                    # turn a completed evaluation into a crashed CLI command.
+                    logger.exception(
+                        "report generation failed run_id=%s task=%s",
+                        run.id,
+                        run.task_name,
+                    )
+                    artifacts = {}
 
-        return RunOutcome(run=run, samples=results, artifacts=artifacts)
+            if summary.alerts and config.alerting.webhook_url:
+                await notify_webhook(
+                    self.webhook_sender, config.alerting.webhook_url, run
+                )
+
+            return RunOutcome(run=run, samples=results, artifacts=artifacts)
+        finally:
+            close_target()
 
     async def run_tasks(
         self,

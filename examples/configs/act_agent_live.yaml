@@ -29,6 +29,10 @@ target:
         - langsmith.metadata.thread_id
         - langsmith.metadata.request_id
       fallback_after_s: 5
+      # HITL flow: the /messages preview trace looks ok at first, and the real
+      # /resume trace is exported a few seconds later.  Only claim a trace
+      # after it has been quiet for this many seconds.
+      settle_s: 5
       metadata_keys: [trace_id, session_id, thread_id, request_id]
       wait_for_status: ok
       allow_claim_fallback: false

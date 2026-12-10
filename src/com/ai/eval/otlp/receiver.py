@@ -16,6 +16,7 @@ import hmac
 import json
 import logging
 import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -29,8 +30,12 @@ DEFAULT_PATHS = ("/v1/traces", "/otel/v1/traces")
 
 
 class _OtlpHTTPServer(ThreadingHTTPServer):
-    daemon_threads = False
-    block_on_close = True
+    # OTLP exporters keep HTTP/1.1 connections alive.  With
+    # ``block_on_close=True`` a handler blocked reading the next request would
+    # make ``server_close()``/evaluation shutdown hang forever.  Handler
+    # threads are daemons and in-flight requests are drained explicitly.
+    daemon_threads = True
+    block_on_close = False
     allow_reuse_address = True
 
 
@@ -61,6 +66,9 @@ class OtlpReceiver:
         self.verbose = verbose
         self._server: _OtlpHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        self._request_condition = threading.Condition()
+        self._active_requests = 0
+        self._stopping = False
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -80,6 +88,8 @@ class OtlpReceiver:
     def start(self) -> OtlpReceiver:
         if self._server is not None:
             return self
+        with self._request_condition:
+            self._stopping = False
         server = _OtlpHTTPServer((self.host, self._requested_port), _OtlpHandler)
         server.receiver = self  # type: ignore[attr-defined]
         self._server = server
@@ -110,12 +120,40 @@ class OtlpReceiver:
         server = self._server
         if server is None:
             return
+        with self._request_condition:
+            self._stopping = True
         server.shutdown()
         server.server_close()
+        # Wait for in-flight requests so callers may safely close the store
+        # afterwards.  Idle keep-alive connections are not counted and their
+        # handler threads are daemons.
+        deadline = time.monotonic() + 5.0
+        with self._request_condition:
+            while self._active_requests:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    logger.warning(
+                        "OTLP receiver stopped with %d request(s) still in flight",
+                        self._active_requests,
+                    )
+                    break
+                self._request_condition.wait(remaining)
         if self._thread is not None:
             self._thread.join(timeout=5)
         self._server = None
         self._thread = None
+
+    def _begin_request(self) -> bool:
+        with self._request_condition:
+            if self._stopping:
+                return False
+            self._active_requests += 1
+            return True
+
+    def _end_request(self) -> None:
+        with self._request_condition:
+            self._active_requests = max(0, self._active_requests - 1)
+            self._request_condition.notify_all()
 
     # ------------------------------------------------------------------
     # Request handling
@@ -278,16 +316,33 @@ class OtlpReceiver:
 class _OtlpHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "xie-eval-otlp/0.1"
+    # Bound idle keep-alive reads so handler threads eventually exit even if
+    # an exporter leaves a pooled connection open.
+    timeout = 30
 
     @property
     def _receiver(self) -> OtlpReceiver:
         return self.server.receiver  # type: ignore[attr-defined]
 
     def do_POST(self) -> None:
-        self._receiver.handle_post(self)
+        receiver = self._receiver
+        if not receiver._begin_request():
+            _send_json(self, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "shutting down"})
+            return
+        try:
+            receiver.handle_post(self)
+        finally:
+            receiver._end_request()
 
     def do_GET(self) -> None:
-        self._receiver.handle_get(self)
+        receiver = self._receiver
+        if not receiver._begin_request():
+            _send_json(self, HTTPStatus.SERVICE_UNAVAILABLE, {"error": "shutting down"})
+            return
+        try:
+            receiver.handle_get(self)
+        finally:
+            receiver._end_request()
 
     def do_OPTIONS(self) -> None:
         self.send_response(HTTPStatus.NO_CONTENT)

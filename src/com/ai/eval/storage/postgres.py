@@ -555,6 +555,8 @@ class PostgresStore:
         service_name: str | None = None,
         run_id: str | None = None,
         sample_id: str | None = None,
+        status: str | None = None,
+        since: float | None = None,
         scan_limit: int = 2000,
     ) -> dict[str, Any] | None:
         if not candidates:
@@ -564,6 +566,12 @@ class PostgresStore:
         if service_name:
             clauses.append("t.service_name = %s")
             params.append(service_name)
+        if status:
+            clauses.append("t.status = %s")
+            params.append(status)
+        if since is not None:
+            clauses.append("t.received_at >= %s")
+            params.append(float(since))
         where = " AND ".join(clauses)
         try:
             with self._lock:
@@ -573,7 +581,9 @@ class PostgresStore:
                     "t.resource_json AS trace_resource_json "
                     "FROM otel_spans s JOIN otel_traces t ON t.trace_id = s.trace_id "
                     f"WHERE {where} "
-                    "ORDER BY t.received_at DESC, s.start_time_unix_nano LIMIT %s",
+                    "ORDER BY CASE WHEN t.status = 'ok' THEN 0 ELSE 1 END, "
+                    "t.received_at DESC, t.end_time_unix_nano DESC, "
+                    "s.start_time_unix_nano DESC LIMIT %s",
                     (*params, max(1, scan_limit)),
                 ).fetchall()
         except psycopg.Error as exc:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import json
+import time
 import uuid
 
 import httpx
@@ -249,8 +250,38 @@ def test_receiver_accepts_gzip_json_and_optional_auth(store: PostgresStore) -> N
         _delete_traces(store, trace_id)
 
 
+def test_receiver_stop_does_not_wait_for_idle_keep_alive(store: PostgresStore) -> None:
+    """A live exporter keeps its HTTP connection open; stop() must not hang."""
+
+    trace_id = _trace_id()
+    receiver = OtlpReceiver(store, host="127.0.0.1", port=0).start()
+    client = httpx.Client(timeout=5)
+    try:
+        response = client.post(
+            f"{receiver.base_url}/v1/traces",
+            content=_protobuf_request(
+                trace_id, attributes={"xie_eval.sample_id": "keep-alive"}
+            ),
+            headers={"Content-Type": "application/x-protobuf"},
+        )
+        assert response.status_code == 200
+        assert store.get_otel_trace(trace_id) is not None
+
+        started = time.monotonic()
+        receiver.stop()
+        assert time.monotonic() - started < 3.0
+    finally:
+        client.close()
+        receiver.stop()
+        _delete_traces(store, trace_id)
+
+
 def _collector_config(
-    *, wait_for_status: str = "ok", fallback_after_s: float = 5.0
+    *,
+    wait_for_status: str = "ok",
+    fallback_after_s: float = 5.0,
+    settle_s: float = 0.0,
+    wait_timeout_s: float = 0.3,
 ) -> TargetConfig:
     otel = OtelConfig(
         service_name="act-agent",
@@ -259,8 +290,9 @@ def _collector_config(
         correlation=OtelCorrelationConfig(
             wait_for_status=wait_for_status,
             fallback_after_s=fallback_after_s,
+            settle_s=settle_s,
         ),
-        wait_timeout_s=0.3,
+        wait_timeout_s=wait_timeout_s,
         poll_interval_s=0.02,
     )
     return TargetConfig.model_validate(
@@ -404,6 +436,42 @@ async def test_collector_switches_to_ok_trace_when_it_arrives(store: PostgresSto
         assert "中秋节16" in result.output
     finally:
         _delete_traces(store, error_trace_id, ok_trace_id)
+
+
+async def test_collector_settles_before_claiming_preview_trace(store: PostgresStore) -> None:
+    """A later trace with the same sample id must win over an early preview.
+
+    act-agent's HITL flow exports the /messages preview trace first; only the
+    later /resume trace contains the tool call.  ``settle_s`` keeps the target
+    from claiming the preview while it still looks successful.
+    """
+
+    preview_id = _trace_id()
+    final_id = _trace_id()
+    sample_id = _unique("s")
+    run_id = _unique("run")
+    try:
+        _save_trace(store, preview_id, sample_id=sample_id)
+        target = build_target(
+            _collector_config(settle_s=0.4, wait_timeout_s=5.0), store=store
+        )
+        target.run_id = run_id
+        task = asyncio.create_task(
+            target.run(EvalSample(id=sample_id, input="新建活动"))
+        )
+        await asyncio.sleep(0.1)
+        _save_trace(store, final_id, sample_id=sample_id)
+        try:
+            result = await task
+        finally:
+            target.close()
+
+        assert result.status == "success"
+        assert result.trace.trace_id == final_id
+        assert store.get_otel_trace(final_id)["claimed_by_run"] == run_id
+        assert store.get_otel_trace(preview_id)["claimed_by_run"] is None
+    finally:
+        _delete_traces(store, preview_id, final_id)
 
 
 async def test_collector_prefers_exact_sample_id_over_session_fallback(store: PostgresStore) -> None:

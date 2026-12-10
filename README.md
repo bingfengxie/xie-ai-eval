@@ -132,6 +132,7 @@ target:
       sample_id_attribute: xie_eval.sample_id   # 主键：精确匹配 sample.id
       fallback_attributes: [session_id, thread_id, request_id]
       fallback_after_s: 5              # 主键等不到才兜底
+      settle_s: 5                      # trace 静默 N 秒后才认领（多轮/HITL）
       wait_for_status: ok              # 跳过 HITL 预览产生的 error trace
     agent_command: python examples/act_agent_live_driver.py
 ```
@@ -219,6 +220,12 @@ target:
 4. `correlation.mode: claim` 或 `allow_claim_fallback: true` 时，按接收顺序认领最老的未认领 trace。
 
 `wait_for_status: ok` 用于跳过 act-agent HITL 预览阶段被标记为 error 的 trace，等 `/resume` 的成功 trace。
+`settle_s` 解决的是另一个时序问题：预览 trace 在刚到达时状态还是 `ok`，如果立刻认领，
+后续 `/resume` 的 trace 就会在评测开始后才到达。设置 `settle_s: 5` 后，只有当一个匹配的
+trace 连续 N 秒没有新的 span 批次到达才会被认领，从而等到最终那一轮的 trace。
+
+配置了 `agent_command` 时，Target 还会忽略本次 sample 启动之前接收到的 trace，避免
+sample id 固定（如 `act-create-001`）时误匹配上一次运行遗留的未认领 trace。
 
 ### 数据流
 

@@ -95,6 +95,12 @@ class OtelCorrelationConfig(_StrictModel):
         ]
     )
     fallback_after_s: float = Field(default=5.0, ge=0)
+    # A matching trace is only claimed after it has been quiet (no new span
+    # batch) for this long.  Multi-turn agents (e.g. act-agent HITL preview ->
+    # /resume) export several traces for the same sample; the early preview
+    # trace can look successful until the later turn is exported.  Keep 0 to
+    # claim the first acceptable trace immediately.
+    settle_s: float = Field(default=0.0, ge=0)
     # Deprecated: retained only so older configs still load.  The priority
     # fields above are authoritative.
     match_attributes: list[str] = Field(default_factory=list)

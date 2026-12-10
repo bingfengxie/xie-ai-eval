@@ -53,9 +53,20 @@ class ContainsEvaluator(BaseEvaluator):
         expected = context.expected
         if expected is None:
             return self.result(0.0, "sample has no expected value")
-        values = expected if isinstance(expected, list) else [expected]
-        values = [item for item in values if str(item).strip()]
-        if not values:
+        raw_values = expected if isinstance(expected, list) else [expected]
+        # An expected item may be a plain fragment or a list of equivalent
+        # alternatives, e.g. ``"0.7"`` vs ``"7 折"``.  A group counts as
+        # matched when any of its alternatives is present.
+        groups: list[list[str]] = []
+        for item in raw_values:
+            if isinstance(item, (list, tuple)):
+                alternatives = [str(alt) for alt in item if str(alt).strip()]
+            else:
+                text = str(item)
+                alternatives = [text] if text.strip() else []
+            if alternatives:
+                groups.append(alternatives)
+        if not groups:
             return self.result(0.0, "expected value is empty")
 
         params = self.config.params
@@ -66,11 +77,18 @@ class ContainsEvaluator(BaseEvaluator):
 
         actual = normalize_text(context.result.output, case_sensitive=case_sensitive)
         matches = [
-            normalize_text(item, case_sensitive=case_sensitive) in actual
-            for item in values
+            any(
+                normalize_text(alternative, case_sensitive=case_sensitive) in actual
+                for alternative in alternatives
+            )
+            for alternatives in groups
         ]
         matched = sum(matches)
-        missing = [str(item) for item, ok in zip(values, matches) if not ok]
+        missing = [
+            alternatives[0] if len(alternatives) == 1 else alternatives
+            for alternatives, ok in zip(groups, matches)
+            if not ok
+        ]
         if mode == "any":
             score = 1.0 if matched else 0.0
             passed = matched > 0
@@ -80,8 +98,8 @@ class ContainsEvaluator(BaseEvaluator):
                 else "no expected fragment found"
             )
         else:
-            score = matched / len(values)
-            passed = matched == len(values)
+            score = matched / len(groups)
+            passed = matched == len(groups)
             reason = (
                 "all expected fragments found"
                 if passed
@@ -91,7 +109,10 @@ class ContainsEvaluator(BaseEvaluator):
             score,
             reason,
             details={
-                "expected": values,
+                "expected": [
+                    alternatives[0] if len(alternatives) == 1 else alternatives
+                    for alternatives in groups
+                ],
                 "matched": matched,
                 "missing": missing,
                 "mode": mode,

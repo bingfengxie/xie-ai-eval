@@ -53,7 +53,7 @@ def trace_lines(sample: SampleResult, limit: int = 12) -> list[str]:
     for step in sample.target.trace.steps[:limit]:
         detail = step.output if step.output is not None else step.error
         lines.append(
-            f"[{step.type}] {step.name or '-'} ({step.latency_ms:.1f} ms): "
+            f"[{step.kind}] {step.name or '-'} ({step.duration_ms:.1f} ms): "
             f"{truncate_text(detail, 300)}"
         )
     if len(sample.target.trace.steps) > limit:

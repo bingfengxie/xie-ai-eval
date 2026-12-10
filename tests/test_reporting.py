@@ -13,6 +13,7 @@ from com.ai.eval.domain import (
     SampleResult,
     TargetResult,
     TargetTrace,
+    TraceStep,
 )
 from com.ai.eval.reporting import (
     MetricMeta,
@@ -98,6 +99,22 @@ def test_render_markdown_includes_metrics_failures_and_alerts() -> None:
     assert "ALERT" not in markdown  # alert section is sentence case
     assert "Alerts" in markdown
     assert "50.00%" in markdown
+
+
+def test_render_markdown_renders_trace_steps() -> None:
+    result = _result("s1", False)
+    result.target.trace.steps.append(
+        TraceStep(
+            step_id="tool-1",
+            kind="TOOL",
+            name="create_big_activity_with_products",
+            output={"ok": True},
+            duration_ms=12.5,
+        )
+    )
+    run = _run("run-trace", [result])
+    markdown = render_markdown(run, [result])
+    assert "[TOOL] create_big_activity_with_products (12.5 ms)" in markdown
 
 
 def test_render_html_escapes_model_output() -> None:

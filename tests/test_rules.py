@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
@@ -161,6 +162,29 @@ async def test_contains_all_and_any() -> None:
         make_context(output="Paris", expected=["Paris", "France"], config=any_config)
     )
     assert any_metric.passed is True
+
+
+async def test_contains_accepts_alternative_fragments() -> None:
+    config = EvaluatorConfig(type="contains", params={"mode": "all"})
+    metric = await ContainsEvaluator(config).evaluate(
+        make_context(
+            output="大活动与商品活动整体成功，均 7 折",
+            expected=["大活动", ["0.7", "7 折"]],
+            config=config,
+        )
+    )
+    assert metric.passed is True
+    assert metric.score == 1.0
+
+    partial = await ContainsEvaluator(config).evaluate(
+        make_context(
+            output="大活动与商品活动整体成功",
+            expected=["大活动", ["0.7", "7 折"]],
+            config=config,
+        )
+    )
+    assert partial.passed is False
+    assert partial.details["missing"] == [["0.7", "7 折"]]
 
 
 async def test_contains_case_sensitivity() -> None:

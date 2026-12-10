@@ -29,9 +29,17 @@ def progress_printer(task_name: str):
         metrics = " ".join(
             f"{metric.metric}={metric.score:.2f}" for metric in result.metrics
         )
+        detail = result.target.error or ""
+        if not detail and not result.passed:
+            detail = "; ".join(
+                metric.reason
+                for metric in result.metrics
+                if not metric.passed and metric.reason
+            )
+        suffix = f" error={detail[:300]}" if detail else ""
         print(
             f"[{task_name}] {completed}/{total} {result.sample.id} "
-            f"{status} {metrics}".rstrip(),
+            f"{status} {metrics}{suffix}".rstrip(),
             flush=True,
         )
 

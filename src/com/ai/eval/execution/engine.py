@@ -65,7 +65,8 @@ class ExecutionEngine:
             completed += 1
             logger.info(
                 "sample processed run_id=%s sample_id=%s status=%s passed=%s "
-                "attempts=%d metrics=%s latency_ms=%.1f tokens=%d cost_usd=%.6f",
+                "attempts=%d metrics=%s latency_ms=%.1f tokens=%d cost_usd=%.6f "
+                "error=%s",
                 self.run_id,
                 result.sample.id,
                 result.target.status,
@@ -79,6 +80,7 @@ class ExecutionEngine:
                 result.target.latency_ms,
                 result.target.total_tokens,
                 result.target.cost_usd,
+                result.target.error or "-",
             )
             if self.progress is not None:
                 try:
@@ -116,6 +118,12 @@ class ExecutionEngine:
                     timeout=self.budget_config.per_sample_timeout_s,
                 )
             except asyncio.TimeoutError:
+                logger.error(
+                    "sample target timed out run_id=%s sample_id=%s timeout_s=%.1f",
+                    self.run_id,
+                    sample.id,
+                    self.budget_config.per_sample_timeout_s,
+                )
                 result = TargetResult(
                     sample_id=sample.id,
                     status="timeout",
@@ -127,7 +135,13 @@ class ExecutionEngine:
                 )
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001 - recorded as a failed attempt
+            except Exception as exc:
+                logger.exception(
+                    "target raised run_id=%s sample_id=%s attempt=%d",
+                    self.run_id,
+                    sample.id,
+                    attempt,
+                )
                 result = TargetResult(
                     sample_id=sample.id,
                     status="error",
@@ -200,7 +214,14 @@ class ExecutionEngine:
             context = EvalContext(sample=sample, result=result, config=evaluator.config)
             try:
                 return await evaluator.evaluate(context)
-            except Exception as exc:  # noqa: BLE001 - isolate evaluator failures
+            except Exception as exc:
+                logger.exception(
+                    "evaluator failed run_id=%s sample_id=%s evaluator=%s metric=%s",
+                    self.run_id,
+                    sample.id,
+                    evaluator.config.type,
+                    evaluator.metric,
+                )
                 return MetricResult(
                     evaluator=evaluator.config.type,
                     metric=evaluator.metric,
