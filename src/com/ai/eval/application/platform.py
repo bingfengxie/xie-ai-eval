@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from pathlib import Path
 from typing import Any
@@ -35,11 +36,13 @@ from ..reporting import (
 from ..reporting import (
     export_badcases as build_badcases,
 )
-from ..storage import RunStore, SQLiteStore
+from ..storage import PostgresStore, RunStore, resolve_dsn
 from ..targets import build_target
 from .notifications import WebhookSender, default_webhook_sender, notify_webhook
 from .outcome import RunOutcome
 from .run_ids import generate_run_id
+
+logger = logging.getLogger(__name__)
 
 
 class EvalPlatform:
@@ -47,12 +50,12 @@ class EvalPlatform:
 
     def __init__(
         self,
-        db_path: str | Path = ".xie-eval/eval.db",
-        *,
         store: RunStore | None = None,
+        *,
+        dsn: str | None = None,
         webhook_sender: WebhookSender | None = None,
     ) -> None:
-        self.store = store or SQLiteStore(db_path)
+        self.store = store or PostgresStore(resolve_dsn(dsn))
         self.webhook_sender = webhook_sender or default_webhook_sender
 
     def close(self) -> None:
@@ -73,11 +76,24 @@ class EvalPlatform:
         progress: ProgressCallback | None = None,
         write_reports: bool = True,
     ) -> RunOutcome:
+        run_id = run_id or generate_run_id(config.name)
+        logger.info(
+            "run request received run_id=%s task=%s target_type=%s dataset=%s",
+            run_id,
+            config.name,
+            config.target.type,
+            config.dataset.path,
+        )
         samples = load_dataset(config.dataset)
+        logger.info(
+            "dataset loaded run_id=%s task=%s samples=%d",
+            run_id,
+            config.name,
+            len(samples),
+        )
         target = build_target(config.target, store=self.store)
         evaluators = create_evaluators(config.evaluators)
 
-        run_id = run_id or generate_run_id(config.name)
         if hasattr(target, "run_id"):
             target.run_id = run_id
         started_at = time.time()
@@ -97,6 +113,13 @@ class EvalPlatform:
             config=stored_config,
         )
         await asyncio.to_thread(self.store.upsert_run, run)
+        logger.info(
+            "run persisted (started) run_id=%s task=%s target=%s status=%s",
+            run.id,
+            run.task_name,
+            run.target_name,
+            run.status,
+        )
 
         engine = ExecutionEngine(
             target,
@@ -106,13 +129,21 @@ class EvalPlatform:
             concurrency=config.concurrency,
             progress=progress,
         )
+        engine.run_id = run_id
         try:
             results = await engine.run(samples)
         except Exception as exc:
             run.status = "failed"
             run.error = f"{type(exc).__name__}: {exc}"
             run.finished_at = time.time()
+            logger.exception("run failed run_id=%s task=%s", run.id, run.task_name)
             await asyncio.to_thread(self.store.save_run, run, [])
+            logger.info(
+                "run persisted (failed) run_id=%s status=%s error=%s",
+                run.id,
+                run.status,
+                run.error,
+            )
             raise
         finally:
             close = getattr(target, "close", None)
@@ -130,7 +161,27 @@ class EvalPlatform:
         run.summary = summary
         run.finished_at = finished_at
         run.status = derive_run_status(summary)
+        logger.info(
+            "evaluation finished run_id=%s task=%s status=%s passed=%d/%d "
+            "pass_rate=%.4f score=%.4f tokens=%d cost_usd=%.6f duration_s=%.3f",
+            run.id,
+            run.task_name,
+            run.status,
+            summary.passed,
+            summary.total,
+            summary.pass_rate,
+            summary.overall_score,
+            summary.total_tokens,
+            summary.total_cost_usd,
+            summary.duration_s,
+        )
         await asyncio.to_thread(self.store.save_run, run, results)
+        logger.info(
+            "run persisted (completed) run_id=%s samples=%d metrics=%d",
+            run.id,
+            len(results),
+            sum(len(result.metrics) for result in results),
+        )
 
         artifacts: dict[str, str] = {}
         if write_reports:

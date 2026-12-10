@@ -13,7 +13,6 @@ target:
   otel:
     service_name: act-agent
     mode: collector
-    db_path: ../../.xie-eval/eval.db
     receiver:
       host: 127.0.0.1
       port: 4318

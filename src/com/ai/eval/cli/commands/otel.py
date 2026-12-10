@@ -7,12 +7,12 @@ import json
 
 from ...domain import TargetTrace
 from ...otlp import OtlpReceiver
-from ...storage import SQLiteStore
 from ..console import format_time
+from ..context import store_from_args
 
 
 def cmd_otlp_server(args: argparse.Namespace) -> int:
-    store = SQLiteStore(args.db)
+    store = store_from_args(args)
     receiver = OtlpReceiver(
         store,
         host=args.host,
@@ -25,7 +25,7 @@ def cmd_otlp_server(args: argparse.Namespace) -> int:
     )
     print(f"OTLP/HTTP receiver listening on {receiver.base_url}")
     print(f"  paths:       {', '.join(receiver.paths)}")
-    print(f"  database:    {store.path}")
+    print(f"  database:    {getattr(store, 'label', 'postgres')}")
     print(f"  auth:        {'enabled (' + args.auth_header + ')' if args.auth_token else 'disabled'}")
     print("  query:       GET /api/traces, GET /api/traces/{trace_id}, GET /healthz")
     try:
@@ -38,7 +38,7 @@ def cmd_otlp_server(args: argparse.Namespace) -> int:
 
 
 def cmd_traces(args: argparse.Namespace) -> int:
-    store = SQLiteStore(args.db)
+    store = store_from_args(args)
     try:
         traces = store.list_otel_traces(limit=args.limit, service_name=args.service)
     finally:
@@ -65,7 +65,7 @@ def cmd_traces(args: argparse.Namespace) -> int:
 
 
 def cmd_show_trace(args: argparse.Namespace) -> int:
-    store = SQLiteStore(args.db)
+    store = store_from_args(args)
     try:
         trace = store.get_otel_trace(args.trace_id)
     finally:

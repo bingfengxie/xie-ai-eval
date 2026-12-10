@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from ...application import EvalPlatform
 from ...errors import EvalError
+from ..context import platform_from_args
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -14,7 +14,7 @@ def cmd_report(args: argparse.Namespace) -> int:
     unknown = set(formats) - {"md", "html", "csv"}
     if unknown:
         raise EvalError(f"unknown report formats: {', '.join(sorted(unknown))}")
-    platform = EvalPlatform(args.db)
+    platform = platform_from_args(args)
     try:
         artifacts = platform.write_reports(
             args.run_id, output_dir=args.out_dir, formats=formats
@@ -27,7 +27,7 @@ def cmd_report(args: argparse.Namespace) -> int:
 
 
 def cmd_badcases(args: argparse.Namespace) -> int:
-    platform = EvalPlatform(args.db)
+    platform = platform_from_args(args)
     try:
         content = platform.export_badcases(
             args.run_id,

@@ -1,7 +1,7 @@
 """Storage contract used by the application layer.
 
-The MVP ships a SQLite implementation, but any backend (PostgreSQL, a remote
-API, an in-memory fake) can implement this protocol without touching the
+The platform ships a PostgreSQL implementation, but any backend (an in-memory
+fake, a remote API, ...) can implement this protocol without touching the
 application service.
 """
 

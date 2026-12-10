@@ -5,13 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 
-from ...application import EvalPlatform
 from ...errors import EvalError
 from ..console import format_time, pct
+from ..context import platform_from_args
 
 
 def cmd_list_runs(args: argparse.Namespace) -> int:
-    platform = EvalPlatform(args.db)
+    platform = platform_from_args(args)
     try:
         runs = platform.list_runs(limit=args.limit)
     finally:
@@ -41,7 +41,7 @@ def cmd_list_runs(args: argparse.Namespace) -> int:
 
 
 def cmd_show_run(args: argparse.Namespace) -> int:
-    platform = EvalPlatform(args.db)
+    platform = platform_from_args(args)
     try:
         run = platform.get_run(args.run_id)
         if run is None:

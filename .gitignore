@@ -9,13 +9,10 @@ htmlcov/
 dist/
 build/
 *.egg-info/
-.xie-eval/
+logs/
 runs/
 comparisons/
 demo-output/
-*.db
-*.db-wal
-*.db-shm
 .DS_Store
 .env
 launch.json

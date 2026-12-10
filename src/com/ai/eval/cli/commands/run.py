@@ -10,6 +10,7 @@ from ...application import EvalPlatform, RunOutcome
 from ...config import TaskConfig, load_task_config
 from ...errors import EvalError
 from ..console import print_outcome, progress_printer
+from ..context import platform_from_args
 
 
 def run_config(
@@ -41,7 +42,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.workers < 1:
         raise EvalError("--workers must be >= 1")
 
-    platform = EvalPlatform(args.db)
+    platform = platform_from_args(args)
     outcomes: list[RunOutcome] = []
     try:
         if len(configs) == 1:

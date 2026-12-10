@@ -17,7 +17,7 @@ from com.ai.eval.config import (
 )
 from com.ai.eval.domain import EvalSample
 from com.ai.eval.otlp import OtlpReceiver, decode_otlp
-from com.ai.eval.storage import SQLiteStore
+from com.ai.eval.storage import PostgresStore
 from com.ai.eval.targets.registry import build_target
 
 
@@ -125,8 +125,7 @@ def test_decode_otlp_json_payload() -> None:
     assert spans[0]["status"]["code"] == 1
 
 
-def test_receiver_persists_protobuf_and_queries(tmp_path) -> None:
-    store = SQLiteStore(tmp_path / "eval.db")
+def test_receiver_persists_protobuf_and_queries(store: PostgresStore) -> None:
     receiver = OtlpReceiver(store, host="127.0.0.1", port=0).start()
     trace_id = "c" * 32
     try:
@@ -159,11 +158,9 @@ def test_receiver_persists_protobuf_and_queries(tmp_path) -> None:
         assert health["traces"] == 1
     finally:
         receiver.stop()
-        store.close()
 
 
-def test_receiver_accepts_gzip_json_and_optional_auth(tmp_path) -> None:
-    store = SQLiteStore(tmp_path / "eval.db")
+def test_receiver_accepts_gzip_json_and_optional_auth(store: PostgresStore) -> None:
     receiver = OtlpReceiver(
         store, host="127.0.0.1", port=0, auth_token="secret"
     ).start()
@@ -225,7 +222,6 @@ def test_receiver_accepts_gzip_json_and_optional_auth(tmp_path) -> None:
         assert api_key.status_code == 200
     finally:
         receiver.stop()
-        store.close()
 
 
 def _collector_config(
@@ -248,7 +244,7 @@ def _collector_config(
 
 
 def _save_trace(
-    store: SQLiteStore,
+    store: PostgresStore,
     trace_id: str,
     *,
     sample_id: str,
@@ -316,8 +312,7 @@ def _save_trace(
     )
 
 
-async def test_collector_target_correlates_and_converts_trace(tmp_path) -> None:
-    store = SQLiteStore(tmp_path / "eval.db")
+async def test_collector_target_correlates_and_converts_trace(store: PostgresStore) -> None:
     trace_id = "e" * 32
     _save_trace(store, trace_id, sample_id="s-1")
     target = build_target(_collector_config(), store=store)
@@ -337,11 +332,9 @@ async def test_collector_target_correlates_and_converts_trace(tmp_path) -> None:
     assert trace is not None
     assert trace["claimed_by_run"] == "run-1"
     assert trace["claimed_sample_id"] == "s-1"
-    store.close()
 
 
-async def test_collector_waits_for_ok_trace_when_error_trace_arrives_first(tmp_path) -> None:
-    store = SQLiteStore(tmp_path / "eval.db")
+async def test_collector_waits_for_ok_trace_when_error_trace_arrives_first(store: PostgresStore) -> None:
     _save_trace(store, "f" * 32, sample_id="s-2", status_code=2)
     target = build_target(_collector_config(), store=store)
     target.run_id = "run-2"
@@ -351,11 +344,9 @@ async def test_collector_waits_for_ok_trace_when_error_trace_arrives_first(tmp_p
         target.close()
     assert result.status == "timeout"
     assert "no OTLP trace" in (result.error or "")
-    store.close()
 
 
-async def test_collector_switches_to_ok_trace_when_it_arrives(tmp_path) -> None:
-    store = SQLiteStore(tmp_path / "eval.db")
+async def test_collector_switches_to_ok_trace_when_it_arrives(store: PostgresStore) -> None:
     _save_trace(store, "f" * 32, sample_id="s-9", status_code=2)
     target = build_target(_collector_config(), store=store)
     target.run_id = "run-9"
@@ -370,11 +361,9 @@ async def test_collector_switches_to_ok_trace_when_it_arrives(tmp_path) -> None:
         target.close()
     assert result.status == "success"
     assert "中秋节16" in result.output
-    store.close()
 
 
-async def test_collector_prefers_exact_sample_id_over_session_fallback(tmp_path) -> None:
-    store = SQLiteStore(tmp_path / "eval.db")
+async def test_collector_prefers_exact_sample_id_over_session_fallback(store: PostgresStore) -> None:
     primary_id = "a1" * 16
     fallback_id = "b2" * 16
     _save_trace(store, primary_id, sample_id="s-p", session_id="sess-shared")
@@ -400,11 +389,9 @@ async def test_collector_prefers_exact_sample_id_over_session_fallback(tmp_path)
     assert result.status == "success"
     assert store.get_otel_trace(primary_id)["claimed_by_run"] == "run-p"
     assert store.get_otel_trace(fallback_id)["claimed_by_run"] is None
-    store.close()
 
 
-async def test_collector_falls_back_to_session_id(tmp_path) -> None:
-    store = SQLiteStore(tmp_path / "eval.db")
+async def test_collector_falls_back_to_session_id(store: PostgresStore) -> None:
     trace_id = "b3" * 16
     _save_trace(
         store,
@@ -426,11 +413,9 @@ async def test_collector_falls_back_to_session_id(tmp_path) -> None:
 
     assert result.status == "success"
     assert store.get_otel_trace(trace_id)["claimed_by_run"] == "run-f"
-    store.close()
 
 
-async def test_collector_uses_explicit_trace_id(tmp_path) -> None:
-    store = SQLiteStore(tmp_path / "eval.db")
+async def test_collector_uses_explicit_trace_id(store: PostgresStore) -> None:
     trace_id = "1" * 32
     _save_trace(store, trace_id, sample_id="other")
     cfg = _collector_config()
@@ -444,7 +429,6 @@ async def test_collector_uses_explicit_trace_id(tmp_path) -> None:
         target.close()
     assert result.status == "success"
     assert "中秋节16" in result.output
-    store.close()
 
 
 def test_protobuf_decoder_rejects_unsupported_content_type() -> None:

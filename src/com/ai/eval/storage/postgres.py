@@ -1,19 +1,29 @@
-"""SQLite persistence for runs, samples and metrics.
+"""PostgreSQL persistence for runs, samples, metrics and received OTLP traces.
 
-One file-backed database keeps the MVP self-contained while still providing
-queryable history and A/B comparison.  The repository API is intentionally
-narrow so it can be swapped for PostgreSQL/ClickHouse later.
+This backend implements the full :class:`~com.ai.eval.storage.contract.RunStore`
+surface plus OTLP trace storage, so the application and OTLP receiver are
+independent of the concrete database driver.
+
+A single connection is shared behind a re-entrant lock because the OTLP
+receiver runs in HTTP worker threads while evaluation runs in the asyncio
+thread.  Writes use explicit transactions so a run/sample/metric batch is
+atomic; reads run in autocommit mode to avoid long-lived snapshots.
 """
 
 from __future__ import annotations
 
 import json
-import sqlite3
+import logging
+import re
 import threading
 import time
 from collections.abc import Iterable
-from pathlib import Path
 from typing import Any
+
+import psycopg
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.rows import dict_row
 
 from ..domain import (
     EvalSample,
@@ -26,28 +36,75 @@ from ..domain import (
 from ..errors import StoreError
 from .schema import SCHEMA
 
+logger = logging.getLogger(__name__)
 
-class SQLiteStore:
-    def __init__(self, path: str | Path = ".xie-eval/eval.db") -> None:
-        self.path = str(path)
-        if self.path != ":memory:":
-            Path(self.path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+DEFAULT_POSTGRES_DSN = "postgresql://act:act@127.0.0.1:5432/xie_eval"
+
+
+def _safe_dsn(dsn: str) -> str:
+    return re.sub(r"(://[^:/@]+:)[^@]+@", r"\1***@", dsn)
+
+
+def init_postgres_database(dsn: str = DEFAULT_POSTGRES_DSN) -> str:
+    """Create the target database (if missing) and all tables/indexes.
+
+    Returns the database name.  The connection DSN is left untouched; an
+    administrative connection to the ``postgres`` database is derived only for
+    the ``CREATE DATABASE`` statement.
+    """
+
+    params = conninfo_to_dict(dsn)
+    dbname = params.get("dbname") or "xie_eval"
+    admin = make_conninfo(**{**params, "dbname": "postgres"})
+    try:
+        with psycopg.connect(admin, autocommit=True) as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM pg_database WHERE datname = %s", (dbname,)
+            ).fetchone()
+            if not exists:
+                conn.execute(
+                    sql.SQL("CREATE DATABASE {}").format(sql.Identifier(dbname))
+                )
+                logger.info("created PostgreSQL database %s", dbname)
+    except psycopg.Error as exc:
+        raise StoreError(
+            f"cannot create PostgreSQL database {dbname!r} via "
+            f"{_safe_dsn(admin)}: {exc}"
+        ) from exc
+
+    # Opening the store applies the schema.
+    with PostgresStore(dsn):
+        pass
+    logger.info("PostgreSQL schema ready in database %s", dbname)
+    return dbname
+
+
+class PostgresStore:
+    backend = "postgres"
+
+    def __init__(self, dsn: str = DEFAULT_POSTGRES_DSN) -> None:
+        self.dsn = dsn
+        self.label = _safe_dsn(dsn)
         self._lock = threading.RLock()
         try:
-            self._conn = sqlite3.connect(self.path, check_same_thread=False)
-            self._conn.row_factory = sqlite3.Row
-            self._conn.execute("PRAGMA foreign_keys = ON")
-            if self.path != ":memory:":
-                self._conn.execute("PRAGMA journal_mode = WAL")
-            self._conn.executescript(SCHEMA)
-        except sqlite3.Error as exc:
-            raise StoreError(f"cannot open database {self.path}: {exc}") from exc
+            self._conn = psycopg.connect(
+                dsn,
+                row_factory=dict_row,
+                autocommit=True,
+                application_name="xie-ai-eval",
+            )
+            self._conn.execute(SCHEMA)
+        except psycopg.Error as exc:
+            raise StoreError(
+                f"cannot open PostgreSQL database {self.label}: {exc}"
+            ) from exc
+        logger.info("connected to PostgreSQL %s", self.label)
 
     def close(self) -> None:
         with self._lock:
             self._conn.close()
 
-    def __enter__(self) -> SQLiteStore:  # noqa: PYI034
+    def __enter__(self) -> PostgresStore:  # noqa: PYI034
         return self
 
     def __exit__(self, *args: object) -> None:
@@ -60,18 +117,18 @@ class SQLiteStore:
     def upsert_run(self, run: RunRecord) -> None:
         summary = self._dump(run.summary) if run.summary is not None else None
         try:
-            with self._lock, self._conn:
+            with self._lock, self._conn.transaction():
                 self._conn.execute(
                     """
                     INSERT INTO runs
                         (id, task_name, target_name, status, started_at, finished_at,
                          config_json, summary_json, error)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET
-                        status=excluded.status,
-                        finished_at=excluded.finished_at,
-                        summary_json=excluded.summary_json,
-                        error=excluded.error
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (id) DO UPDATE SET
+                        status = EXCLUDED.status,
+                        finished_at = EXCLUDED.finished_at,
+                        summary_json = EXCLUDED.summary_json,
+                        error = EXCLUDED.error
                     """,
                     (
                         run.id,
@@ -85,28 +142,28 @@ class SQLiteStore:
                         run.error,
                     ),
                 )
-        except sqlite3.Error as exc:
+        except psycopg.Error as exc:
             raise StoreError(f"failed to save run {run.id}: {exc}") from exc
 
     def save_run(self, run: RunRecord, samples: Iterable[SampleResult]) -> None:
         sample_list = list(samples)
         summary = self._dump(run.summary) if run.summary is not None else None
         try:
-            with self._lock, self._conn:
+            with self._lock, self._conn.transaction():
                 self._conn.execute(
                     """
                     INSERT INTO runs
                         (id, task_name, target_name, status, started_at, finished_at,
                          config_json, summary_json, error)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET
-                        task_name=excluded.task_name,
-                        target_name=excluded.target_name,
-                        status=excluded.status,
-                        finished_at=excluded.finished_at,
-                        config_json=excluded.config_json,
-                        summary_json=excluded.summary_json,
-                        error=excluded.error
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (id) DO UPDATE SET
+                        task_name = EXCLUDED.task_name,
+                        target_name = EXCLUDED.target_name,
+                        status = EXCLUDED.status,
+                        finished_at = EXCLUDED.finished_at,
+                        config_json = EXCLUDED.config_json,
+                        summary_json = EXCLUDED.summary_json,
+                        error = EXCLUDED.error
                     """,
                     (
                         run.id,
@@ -121,9 +178,9 @@ class SQLiteStore:
                     ),
                 )
                 self._conn.execute(
-                    "DELETE FROM sample_metrics WHERE run_id = ?", (run.id,)
+                    "DELETE FROM sample_metrics WHERE run_id = %s", (run.id,)
                 )
-                self._conn.execute("DELETE FROM samples WHERE run_id = ?", (run.id,))
+                self._conn.execute("DELETE FROM samples WHERE run_id = %s", (run.id,))
 
                 for position, sample_result in enumerate(sample_list):
                     target = sample_result.target
@@ -132,14 +189,14 @@ class SQLiteStore:
                         INSERT INTO samples
                             (run_id, sample_id, position, status, passed, sample_json,
                              target_json, latency_ms, tokens, cost_usd, error)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         """,
                         (
                             run.id,
                             sample_result.sample.id,
                             position,
                             target.status,
-                            1 if sample_result.passed else 0,
+                            sample_result.passed,
                             self._dump(sample_result.sample),
                             self._dump(target),
                             target.latency_ms,
@@ -154,7 +211,7 @@ class SQLiteStore:
                             INSERT INTO sample_metrics
                                 (run_id, sample_id, position, evaluator, metric,
                                  score, passed, reason, details_json)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                             """,
                             (
                                 run.id,
@@ -163,23 +220,23 @@ class SQLiteStore:
                                 metric.evaluator,
                                 metric.metric,
                                 metric.score,
-                                1 if metric.passed else 0,
+                                metric.passed,
                                 metric.reason,
                                 json.dumps(
                                     metric.details, ensure_ascii=False, default=str
                                 ),
                             ),
                         )
-        except sqlite3.Error as exc:
+        except psycopg.Error as exc:
             raise StoreError(f"failed to save run {run.id}: {exc}") from exc
 
     def get_run(self, run_id: str) -> RunRecord | None:
         try:
             with self._lock:
                 row = self._conn.execute(
-                    "SELECT * FROM runs WHERE id = ?", (run_id,)
+                    "SELECT * FROM runs WHERE id = %s", (run_id,)
                 ).fetchone()
-        except sqlite3.Error as exc:
+        except psycopg.Error as exc:
             raise StoreError(f"failed to load run {run_id}: {exc}") from exc
         if row is None:
             return None
@@ -189,10 +246,10 @@ class SQLiteStore:
         try:
             with self._lock:
                 rows = self._conn.execute(
-                    "SELECT * FROM runs ORDER BY started_at DESC LIMIT ?",
+                    "SELECT * FROM runs ORDER BY started_at DESC LIMIT %s",
                     (max(1, limit),),
                 ).fetchall()
-        except sqlite3.Error as exc:
+        except psycopg.Error as exc:
             raise StoreError(f"failed to list runs: {exc}") from exc
         return [self._row_to_run(row) for row in rows]
 
@@ -200,14 +257,15 @@ class SQLiteStore:
         try:
             with self._lock:
                 rows = self._conn.execute(
-                    "SELECT * FROM samples WHERE run_id = ? ORDER BY position",
+                    "SELECT * FROM samples WHERE run_id = %s ORDER BY position",
                     (run_id,),
                 ).fetchall()
                 metric_rows = self._conn.execute(
-                    "SELECT * FROM sample_metrics WHERE run_id = ? ORDER BY sample_id, position",
+                    "SELECT * FROM sample_metrics WHERE run_id = %s "
+                    "ORDER BY sample_id, position",
                     (run_id,),
                 ).fetchall()
-        except sqlite3.Error as exc:
+        except psycopg.Error as exc:
             raise StoreError(f"failed to load samples for {run_id}: {exc}") from exc
 
         metrics_by_sample: dict[str, list[MetricResult]] = {}
@@ -237,10 +295,12 @@ class SQLiteStore:
 
     def delete_run(self, run_id: str) -> bool:
         try:
-            with self._lock, self._conn:
-                cursor = self._conn.execute("DELETE FROM runs WHERE id = ?", (run_id,))
+            with self._lock, self._conn.transaction():
+                cursor = self._conn.execute(
+                    "DELETE FROM runs WHERE id = %s", (run_id,)
+                )
             return cursor.rowcount > 0
-        except sqlite3.Error as exc:
+        except psycopg.Error as exc:
             raise StoreError(f"failed to delete run {run_id}: {exc}") from exc
 
     def count_runs(self) -> int:
@@ -248,23 +308,16 @@ class SQLiteStore:
             with self._lock:
                 row = self._conn.execute("SELECT COUNT(*) AS n FROM runs").fetchone()
             return int(row["n"])
-        except sqlite3.Error as exc:
+        except psycopg.Error as exc:
             raise StoreError(f"failed to count runs: {exc}") from exc
 
     # ------------------------------------------------------------------
-    # OTLP trace storage (received spans are the source of truth for
-    # OtelTarget collector mode and for trace inspection).
+    # OTLP trace storage
     # ------------------------------------------------------------------
 
     def save_otel_spans(
         self, spans: Iterable[dict[str, Any]], *, received_at: float | None = None
     ) -> dict[str, int]:
-        """Persist normalised OTLP spans grouped by trace id.
-
-        The same trace can arrive in several OTLP batches, so spans are
-        upserted and trace-level aggregates are recomputed from the database.
-        """
-
         now = time.time() if received_at is None else float(received_at)
         by_trace: dict[str, list[dict[str, Any]]] = {}
         for span in spans:
@@ -277,7 +330,7 @@ class SQLiteStore:
 
         counts: dict[str, int] = {}
         try:
-            with self._lock, self._conn:
+            with self._lock, self._conn.transaction():
                 for trace_id, trace_spans in by_trace.items():
                     counts[trace_id] = 0
                     for position, span in enumerate(trace_spans):
@@ -292,20 +345,20 @@ class SQLiteStore:
                                  start_time_unix_nano, end_time_unix_nano, duration_ms,
                                  status_code, status_message, attributes_json,
                                  resource_json, events_json, received_at)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            ON CONFLICT(trace_id, span_id) DO UPDATE SET
-                                parent_span_id=excluded.parent_span_id,
-                                name=excluded.name,
-                                kind=excluded.kind,
-                                start_time_unix_nano=excluded.start_time_unix_nano,
-                                end_time_unix_nano=excluded.end_time_unix_nano,
-                                duration_ms=excluded.duration_ms,
-                                status_code=excluded.status_code,
-                                status_message=excluded.status_message,
-                                attributes_json=excluded.attributes_json,
-                                resource_json=excluded.resource_json,
-                                events_json=excluded.events_json,
-                                received_at=excluded.received_at
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            ON CONFLICT (trace_id, span_id) DO UPDATE SET
+                                parent_span_id = EXCLUDED.parent_span_id,
+                                name = EXCLUDED.name,
+                                kind = EXCLUDED.kind,
+                                start_time_unix_nano = EXCLUDED.start_time_unix_nano,
+                                end_time_unix_nano = EXCLUDED.end_time_unix_nano,
+                                duration_ms = EXCLUDED.duration_ms,
+                                status_code = EXCLUDED.status_code,
+                                status_message = EXCLUDED.status_message,
+                                attributes_json = EXCLUDED.attributes_json,
+                                resource_json = EXCLUDED.resource_json,
+                                events_json = EXCLUDED.events_json,
+                                received_at = EXCLUDED.received_at
                             """,
                             (
                                 trace_id,
@@ -338,13 +391,14 @@ class SQLiteStore:
                         )
                         counts[trace_id] += 1
                     self._refresh_otel_trace(trace_id, now)
-        except sqlite3.Error as exc:
+        except psycopg.Error as exc:
             raise StoreError(f"failed to save OTLP spans: {exc}") from exc
         return counts
 
     def _refresh_otel_trace(self, trace_id: str, received_at: float) -> None:
         rows = self._conn.execute(
-            "SELECT * FROM otel_spans WHERE trace_id = ? ORDER BY start_time_unix_nano, rowid",
+            "SELECT * FROM otel_spans WHERE trace_id = %s "
+            "ORDER BY start_time_unix_nano, span_id",
             (trace_id,),
         ).fetchall()
         if not rows:
@@ -372,18 +426,18 @@ class SQLiteStore:
                 (trace_id, service_name, root_span_name, start_time_unix_nano,
                  end_time_unix_nano, duration_ms, span_count, status,
                  resource_json, attributes_json, received_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(trace_id) DO UPDATE SET
-                service_name=excluded.service_name,
-                root_span_name=excluded.root_span_name,
-                start_time_unix_nano=excluded.start_time_unix_nano,
-                end_time_unix_nano=excluded.end_time_unix_nano,
-                duration_ms=excluded.duration_ms,
-                span_count=excluded.span_count,
-                status=excluded.status,
-                resource_json=excluded.resource_json,
-                attributes_json=excluded.attributes_json,
-                received_at=excluded.received_at
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (trace_id) DO UPDATE SET
+                service_name = EXCLUDED.service_name,
+                root_span_name = EXCLUDED.root_span_name,
+                start_time_unix_nano = EXCLUDED.start_time_unix_nano,
+                end_time_unix_nano = EXCLUDED.end_time_unix_nano,
+                duration_ms = EXCLUDED.duration_ms,
+                span_count = EXCLUDED.span_count,
+                status = EXCLUDED.status,
+                resource_json = EXCLUDED.resource_json,
+                attributes_json = EXCLUDED.attributes_json,
+                received_at = EXCLUDED.received_at
             """,
             (
                 trace_id,
@@ -404,16 +458,16 @@ class SQLiteStore:
         try:
             with self._lock:
                 row = self._conn.execute(
-                    "SELECT * FROM otel_traces WHERE trace_id = ?", (trace_id,)
+                    "SELECT * FROM otel_traces WHERE trace_id = %s", (trace_id,)
                 ).fetchone()
                 if row is None:
                     return None
                 span_rows = self._conn.execute(
-                    "SELECT * FROM otel_spans WHERE trace_id = ? "
-                    "ORDER BY start_time_unix_nano, rowid",
+                    "SELECT * FROM otel_spans WHERE trace_id = %s "
+                    "ORDER BY start_time_unix_nano, span_id",
                     (trace_id,),
                 ).fetchall()
-        except sqlite3.Error as exc:
+        except psycopg.Error as exc:
             raise StoreError(f"failed to load OTLP trace {trace_id}: {exc}") from exc
 
         return {
@@ -434,7 +488,7 @@ class SQLiteStore:
         }
 
     @staticmethod
-    def _row_to_otel_span(row: sqlite3.Row) -> dict[str, Any]:
+    def _row_to_otel_span(row: dict[str, Any]) -> dict[str, Any]:
         return {
             "trace_id": row["trace_id"],
             "span_id": row["span_id"],
@@ -463,19 +517,21 @@ class SQLiteStore:
         clauses: list[str] = []
         params: list[Any] = []
         if service_name:
-            clauses.append("service_name = ?")
+            clauses.append("service_name = %s")
             params.append(service_name)
         if since is not None:
-            clauses.append("received_at >= ?")
+            clauses.append("received_at >= %s")
             params.append(float(since))
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         try:
             with self._lock:
                 rows = self._conn.execute(
-                    "SELECT * FROM otel_traces" + where + " ORDER BY received_at DESC LIMIT ?",
+                    "SELECT * FROM otel_traces"
+                    + where
+                    + " ORDER BY received_at DESC LIMIT %s",
                     (*params, max(1, limit)),
                 ).fetchall()
-        except sqlite3.Error as exc:
+        except psycopg.Error as exc:
             raise StoreError(f"failed to list OTLP traces: {exc}") from exc
         return [
             {
@@ -501,32 +557,26 @@ class SQLiteStore:
         sample_id: str | None = None,
         scan_limit: int = 2000,
     ) -> dict[str, Any] | None:
-        """Find the most recent trace whose span/resource attributes match.
-
-        ``candidates`` maps attribute keys to expected string values.
-        Traces already claimed by another run are ignored.
-        """
-
         if not candidates:
             return None
-        clauses = [
-            "(t.claimed_by_run IS NULL OR t.claimed_by_run = ?)",
-        ]
+        clauses = ["(t.claimed_by_run IS NULL OR t.claimed_by_run = %s)"]
         params: list[Any] = [run_id or ""]
         if service_name:
-            clauses.append("t.service_name = ?")
+            clauses.append("t.service_name = %s")
             params.append(service_name)
         where = " AND ".join(clauses)
         try:
             with self._lock:
                 rows = self._conn.execute(
                     "SELECT s.trace_id, s.attributes_json, s.resource_json, "
-                    "t.attributes_json AS trace_attributes_json, t.resource_json AS trace_resource_json "
+                    "t.attributes_json AS trace_attributes_json, "
+                    "t.resource_json AS trace_resource_json "
                     "FROM otel_spans s JOIN otel_traces t ON t.trace_id = s.trace_id "
-                    f"WHERE {where} ORDER BY t.received_at DESC, s.start_time_unix_nano LIMIT ?",
+                    f"WHERE {where} "
+                    "ORDER BY t.received_at DESC, s.start_time_unix_nano LIMIT %s",
                     (*params, max(1, scan_limit)),
                 ).fetchall()
-        except sqlite3.Error as exc:
+        except psycopg.Error as exc:
             raise StoreError(f"failed to search OTLP traces: {exc}") from exc
 
         for row in rows:
@@ -557,19 +607,21 @@ class SQLiteStore:
         sample_id: str,
     ) -> bool:
         try:
-            with self._lock, self._conn:
+            with self._lock, self._conn.transaction():
                 cursor = self._conn.execute(
                     """
                     UPDATE otel_traces
-                    SET claimed_by_run = ?, claimed_sample_id = ?
-                    WHERE trace_id = ?
-                      AND (claimed_by_run IS NULL OR claimed_by_run = ?)
+                    SET claimed_by_run = %s, claimed_sample_id = %s
+                    WHERE trace_id = %s
+                      AND (claimed_by_run IS NULL OR claimed_by_run = %s)
                     """,
                     (run_id, sample_id, trace_id, run_id),
                 )
             return cursor.rowcount > 0
-        except sqlite3.Error as exc:
-            raise StoreError(f"failed to claim OTLP trace {trace_id}: {exc}") from exc
+        except psycopg.Error as exc:
+            raise StoreError(
+                f"failed to claim OTLP trace {trace_id}: {exc}"
+            ) from exc
 
     def claim_next_otel_trace(
         self,
@@ -582,10 +634,10 @@ class SQLiteStore:
         clauses = ["claimed_by_run IS NULL"]
         params: list[Any] = []
         if service_name:
-            clauses.append("service_name = ?")
+            clauses.append("service_name = %s")
             params.append(service_name)
         if since is not None:
-            clauses.append("received_at >= ?")
+            clauses.append("received_at >= %s")
             params.append(float(since))
         try:
             with self._lock:
@@ -595,24 +647,28 @@ class SQLiteStore:
                     + " ORDER BY received_at ASC LIMIT 1",
                     params,
                 ).fetchone()
-        except sqlite3.Error as exc:
+        except psycopg.Error as exc:
             raise StoreError(f"failed to claim next OTLP trace: {exc}") from exc
         if row is None:
             return None
-        if not self.claim_otel_trace(row["trace_id"], run_id=run_id, sample_id=sample_id):
+        if not self.claim_otel_trace(
+            row["trace_id"], run_id=run_id, sample_id=sample_id
+        ):
             return None
         return self.get_otel_trace(row["trace_id"])
 
     def count_otel_traces(self) -> int:
         try:
             with self._lock:
-                row = self._conn.execute("SELECT COUNT(*) AS n FROM otel_traces").fetchone()
+                row = self._conn.execute(
+                    "SELECT COUNT(*) AS n FROM otel_traces"
+                ).fetchone()
             return int(row["n"])
-        except sqlite3.Error as exc:
+        except psycopg.Error as exc:
             raise StoreError(f"failed to count OTLP traces: {exc}") from exc
 
     @staticmethod
-    def _row_to_run(row: sqlite3.Row) -> RunRecord:
+    def _row_to_run(row: dict[str, Any]) -> RunRecord:
         return RunRecord(
             id=row["id"],
             task_name=row["task_name"],

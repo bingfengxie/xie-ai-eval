@@ -5,12 +5,11 @@ from __future__ import annotations
 import argparse
 
 from .commands.compare import cmd_compare
+from .commands.initdb import cmd_init_db
 from .commands.inspect import cmd_list_runs, cmd_show_run
 from .commands.otel import cmd_otlp_server, cmd_show_trace, cmd_traces
 from .commands.reports import cmd_badcases, cmd_report
 from .commands.run import cmd_run
-
-DEFAULT_DB = ".xie-eval/eval.db"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -19,7 +18,22 @@ def build_parser() -> argparse.ArgumentParser:
         description="xie-ai-eval: a lightweight enterprise AI evaluation platform.",
     )
     parser.add_argument(
-        "--db", default=DEFAULT_DB, help=f"SQLite database path (default: {DEFAULT_DB})"
+        "--dsn",
+        default=None,
+        help=(
+            "PostgreSQL connection string (default: XIE_EVAL_DATABASE_URL or "
+            "postgresql://act:act@127.0.0.1:5432/xie_eval)"
+        ),
+    )
+    parser.add_argument(
+        "--log-level",
+        default=None,
+        help="file log level (default: XIE_EVAL_LOG_LEVEL or INFO)",
+    )
+    parser.add_argument(
+        "--log-dir",
+        default=None,
+        help="log directory (default: XIE_EVAL_LOG_DIR or <project>/logs)",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -127,5 +141,10 @@ def build_parser() -> argparse.ArgumentParser:
     show_trace.add_argument("trace_id")
     show_trace.add_argument("--json", action="store_true")
     show_trace.set_defaults(func=cmd_show_trace)
+
+    init_db = subparsers.add_parser(
+        "init-db", help="create the configured database and schema if missing"
+    )
+    init_db.set_defaults(func=cmd_init_db)
 
     return parser

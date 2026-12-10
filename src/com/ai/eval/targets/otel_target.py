@@ -91,13 +91,13 @@ class OtelTarget(BaseTarget):
 
     Collector mode additionally accepts:
 
-    - ``db_path`` / ``receiver.db_path`` : SQLite database with received spans
     - ``receiver`` : host/port/paths/auth/auto_start settings
     - ``correlation`` : how traces map to samples
     - ``agent_command`` / ``agent_cwd`` / ``agent_env`` : optional trigger
     - ``wait_timeout_s`` / ``poll_interval_s``
 
-    ``agent_runner`` (programmatic) is still supported in buffer mode.
+    Collector mode requires the platform's PostgreSQL store, attached through
+    ``build_target(..., store=...)`` or the private ``_store`` option.
     """
 
     kind = "otel"
@@ -151,30 +151,17 @@ class OtelTarget(BaseTarget):
         self.endpoint = str(options.get("endpoint") or "")
 
         self.store: Any = options.get("_store")
-        self._owns_store = False
         self._receiver: Any = None
         self._receiver_checked = False
         self._receiver_lock = asyncio.Lock()
         self._address_in_use = False
-        if self.mode == "collector" and self.store is None:
-            db_path = options.get("db_path") or receiver_cfg.get("db_path")
-            if db_path:
-                from ..storage import SQLiteStore
-
-                self.store = SQLiteStore(db_path)
-                self._owns_store = True
 
     # ------------------------------------------------------------------
     # Store attachment
     # ------------------------------------------------------------------
 
     def attach_store(self, store: Any) -> None:
-        # Respect an explicit otel.db_path / receiver.db_path: the receiver
-        # writes there, so the query side must use that database as well.
-        if self.store is not None:
-            return
         self.store = store
-        self._owns_store = False
 
     # ------------------------------------------------------------------
     # Buffer mode
@@ -233,8 +220,8 @@ class OtelTarget(BaseTarget):
                 sample_id=sample.id,
                 status="error",
                 error=(
-                    "otel collector mode requires a trace store; set otel.db_path "
-                    "or run through EvalPlatform"
+                    "otel collector mode requires the platform PostgreSQL store; "
+                    "run through EvalPlatform or pass store= to build_target"
                 ),
                 trace=TargetTrace(),
             )
@@ -276,6 +263,15 @@ class OtelTarget(BaseTarget):
 
         if trace is None:
             detail = agent_error or (runtime_info.get("_stderr") or "").strip()
+            logger.warning(
+                "otlp trace not received run_id=%s sample_id=%s service=%s "
+                "timeout_s=%.1f elapsed_s=%.3f",
+                self.run_id,
+                sample.id,
+                self.service_name or "-",
+                self.wait_timeout_s,
+                asyncio.get_running_loop().time() - started_at,
+            )
             return TargetResult(
                 sample_id=sample.id,
                 status="timeout",
@@ -293,6 +289,17 @@ class OtelTarget(BaseTarget):
             run_id=self.run_id,
             sample_id=sample.id,
             agent_name=self.name,
+        )
+        logger.info(
+            "otlp trace correlated run_id=%s sample_id=%s trace_id=%s "
+            "service=%s spans=%d status=%s duration_ms=%.1f",
+            self.run_id,
+            sample.id,
+            trace["trace_id"],
+            trace.get("service_name") or "-",
+            trace.get("span_count") or 0,
+            trace.get("status"),
+            float(trace.get("duration_ms") or 0.0),
         )
         trace_model.metadata.update(
             {
@@ -478,8 +485,6 @@ class OtelTarget(BaseTarget):
                 "OTEL_SERVICE_NAME": self.service_name or self.name,
             }
         )
-        if self.store is not None and getattr(self.store, "path", None):
-            environment["XIE_EVAL_DB_PATH"] = str(self.store.path)
         endpoint = self._traces_endpoint()
         if endpoint:
             environment["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = endpoint
@@ -547,9 +552,6 @@ class OtelTarget(BaseTarget):
         if self._receiver is not None:
             self._receiver.stop()
             self._receiver = None
-        if self._owns_store and self.store is not None:
-            self.store.close()
-            self.store = None
 
 
 def _parse_stdout_json(stdout: bytes) -> dict[str, Any]:

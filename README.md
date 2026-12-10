@@ -8,7 +8,8 @@
 - **A/B 对比**：基线 vs 候选，自动列出进步、退化、新增、移除样本，并生成 HTML 对比看板。
 - **坏 case 闭环**：一键导出可回归 JSONL，报告含失败样本与完整 Trace。
 - **成本与稳定性**：分片并发、优先级队列、重试退避、单样本超时、Token / 成本 / 墙钟预算熔断、阈值告警。
-- **离线可测**：111 个测试全部离线运行，无需 API Key、无需网络。
+- **PostgreSQL 持久化与运行日志**：runs / samples / metrics 与 OTLP trace 统一落 PostgreSQL；默认写 `logs/` 并按天滚动。
+- **本地可重复测试**：111 个测试无需 API Key，存储测试使用独立的 PostgreSQL 测试库（不可达时跳过）。
 
 > 详细设计见 [docs/技术方案设计文档.md](docs/技术方案设计文档.md)。
 
@@ -16,18 +17,76 @@
 
 ## 快速开始
 
-要求：Python >= 3.10、[uv](https://docs.astral.sh/uv/)。
+要求：Python >= 3.10、[uv](https://docs.astral.sh/uv/)、PostgreSQL（默认本机 `127.0.0.1:5432`）。
 
 ```bash
 # 1. 安装依赖（含测试）
 uv sync --extra dev
 
-# 2. 运行测试（111 passed，全离线）
+# 2. 指定 PostgreSQL 连接串（本机 act-agent 的 Postgres，使用独立库名）
+export XIE_EVAL_DATABASE_URL=postgresql://act:act@127.0.0.1:5432/xie_eval
+
+# 3. 初始化数据库与表结构（库不存在会自动创建）
+uv run xie-eval init-db
+
+# 4. 运行测试（111 passed，直接使用 xie_eval；每个用例前后清空业务表）
 uv run pytest
 
-# 3. 跑通 act-agent OTel 评测示例
+# 5. 跑通 act-agent OTel 评测示例
 uv run xie-eval run -c examples/configs/act_agent_otel.yaml
 ```
+
+> 连接串也可用 `--dsn` 传入：`uv run xie-eval --dsn postgresql://... run -c ...`。
+> 默认库名为 `xie_eval`，与 act-agent 的 `act_agent` 库隔离，避免混用。
+> 运行日志默认写入项目下的 `logs/xie-eval.log`。
+
+---
+
+## 存储（PostgreSQL）与运行日志
+
+### PostgreSQL 初始化
+
+平台只使用 PostgreSQL 一套存储实现，表结构与索引如下（`init-db` 自动创建）：
+
+- `runs` / `samples` / `sample_metrics`：评测运行、逐样本结果与指标。
+- `otel_traces` / `otel_spans`：OTLP 接收到的 trace 汇总与 span 明细。
+- 索引：`idx_runs_started`、`idx_metrics_metric`、`idx_samples_passed`、
+  `idx_otel_traces_received`、`idx_otel_traces_service`、`idx_otel_spans_trace`。
+
+连接串解析顺序：`--dsn` > `XIE_EVAL_DATABASE_URL` > `DATABASE_URL` >
+`postgresql://act:act@127.0.0.1:5432/xie_eval`。
+
+```bash
+# 创建 xie_eval 库（不存在时）并建表/索引；重复执行是幂等的
+uv run xie-eval init-db
+
+# 使用其它实例/库
+uv run xie-eval --dsn postgresql://user:pass@db-host:5432/xie_eval init-db
+```
+
+> 本机 5432 上已有 act-agent 使用的 `act_agent` 库，本平台固定使用独立的
+> `xie_eval` 库，不会写入 act-agent 的表。测试直接复用 `xie_eval`，每个用例
+> 执行前后会清空 `runs` / `samples` / `sample_metrics` / `otel_traces` /
+> `otel_spans`，因此测试会重置该库中的评测数据；需要指向其它实例时可用
+> `XIE_EVAL_TEST_DATABASE_URL` 覆盖。
+
+### 运行日志
+
+覆盖三段关键链路：
+
+1. **接收请求**：CLI 命令、OTLP/HTTP 请求（路径、内容类型、长度、来源）。
+2. **核心处理**：数据集加载、trace 解码/关联、逐样本状态、指标、耗时、Token、成本、重试。
+3. **最终落库**：run 开始/完成/失败落库、OTLP 批次落库的 span/trace 数量。
+
+默认写入 `logs/xie-eval.log`，按天滚动（保留 14 天）。可配置：
+
+| 配置项 | CLI | 环境变量 | 默认值 |
+| --- | --- | --- | --- |
+| 日志级别 | `--log-level` | `XIE_EVAL_LOG_LEVEL` | `INFO` |
+| 日志目录 | `--log-dir` | `XIE_EVAL_LOG_DIR` | `<项目>/logs` |
+| 滚动保留天数 | - | `XIE_EVAL_LOG_BACKUP_DAYS` | `14` |
+
+`logs/` 已加入 `.gitignore`。
 
 ---
 
@@ -62,7 +121,6 @@ target:
   otel:
     mode: collector
     service_name: act-agent
-    db_path: .xie-eval/eval.db
     receiver:
       host: 127.0.0.1
       port: 4318
@@ -179,7 +237,7 @@ act-agent / 被测 Agent
 OTLP receiver
   │  ⑤ 解码 protobuf / JSON / gzip
   ▼
-SQLite（otel_traces / otel_spans）
+PostgreSQL（otel_traces / otel_spans）
   │  ⑥ 轮询、按 sample_id 精确关联、必要时 session 兜底、claim
   ▼
 TargetTrace → Evaluators → SampleResult
@@ -222,7 +280,8 @@ uv run xie-eval run -c examples/configs/act_agent_live.yaml
 
 ### 默认收录与存放位置
 
-- **trace 数据**：SQLite `.xie-eval/eval.db`（可由 `--db` 覆盖）
+- **trace 数据**：PostgreSQL 的 `otel_traces` / `otel_spans`（连接串见上文，默认库
+  `xie_eval`）
   - `otel_traces`：`trace_id`、`service.name`、root span、开始/结束时间、耗时、span 数、
     status、resource/attributes JSON、`claimed_by_run`、`claimed_sample_id`、`received_at`
   - `otel_spans`：`span_id`、`parent_span_id`、name、kind、时间、status、attributes JSON
@@ -232,7 +291,7 @@ uv run xie-eval run -c examples/configs/act_agent_live.yaml
     生产环境需按数据分级配置脱敏或保留期。
   - 原始 OTLP 二进制不落库，落库的是解码后的规范化 span；trace 可用
     `uv run xie-eval traces` / `show-trace <trace_id>` 或 HTTP `/api/traces` 查询。
-- **评测结果**：SQLite 的 `runs` / `samples` / `sample_metrics`。
+- **评测结果**：PostgreSQL 的 `runs` / `samples` / `sample_metrics`。
 - **报告产物**：由 YAML 的 `output_dir` 决定，默认相对配置文件目录解析；
   `examples/configs/act_agent_live.yaml` 的 `output_dir: runs` 会落到
   `examples/configs/runs/<timestamp>-<task>-<hash>/`，包含 `report.md`、`report.html`、
@@ -241,7 +300,7 @@ uv run xie-eval run -c examples/configs/act_agent_live.yaml
 > 为什么真实验证产物在 `/private/tmp/act_native_runs/`：那次验证是两步：
 > 1. 先运行 `examples/act_agent_live_driver.py` 驱动真实 act-agent，得到 `session_id`；
 > 2. 再用临时 YAML `/tmp/act_native_eval.yaml` 执行：
->    `uv run xie-eval --db .xie-eval/eval.db run -c /tmp/act_native_eval.yaml --json`。
+>    `uv run xie-eval run -c /tmp/act_native_eval.yaml --json`。
 >
 > 该临时 YAML 写的是 `dataset: /tmp/act_native_dataset.jsonl`、
 > `output_dir: /tmp/act_native_runs`，macOS 上 `/tmp` 实际指向 `/private/tmp`。
@@ -254,6 +313,10 @@ uv run xie-eval run -c examples/configs/act_agent_live.yaml
 ## CLI
 
 ```bash
+# 初始化 PostgreSQL 数据库与表结构（幂等）
+uv run xie-eval init-db
+uv run xie-eval --dsn postgresql://user:pass@host:5432/db init-db
+
 # 运行一个或多个任务
 uv run xie-eval run -c task.yaml
 
@@ -281,7 +344,8 @@ uv run xie-eval traces --limit 20 --service act-agent
 uv run xie-eval show-trace <trace_id> --json
 ```
 
-默认数据库：`.xie-eval/eval.db`，可用全局参数 `--db` 指定。
+默认数据库：PostgreSQL `xie_eval` 库，可用全局参数 `--dsn` 或环境变量
+`XIE_EVAL_DATABASE_URL` 指定连接串。
 
 ---
 
@@ -303,7 +367,6 @@ target:
     service_name: my-agent
     mode: buffer                     # buffer（SpanBuffer）| collector（OTLP/HTTP）
     endpoint: http://localhost:4318  # collector 模式的目标端点（可选）
-    db_path: .xie-eval/eval.db       # collector 模式落库位置
     receiver: { host: 127.0.0.1, port: 4318, auto_start: true }
     correlation:
       mode: attribute
@@ -384,7 +447,7 @@ Target（接入层）
 TargetResult + TargetTrace
       │
       ├──► EvaluatorEngine（规则 / LLM Judge）
-      ├──► SQLiteStore（runs / samples / sample_metrics）
+      ├──► PostgreSQLStore（runs / samples / sample_metrics）
       └──► Reporting（Markdown / HTML / CSV / Badcases / Compare / Alerts）
 ```
 
@@ -428,8 +491,8 @@ src/com/ai/eval/
 │   └── artifacts.py / formatting.py
 ├── storage/                     # 持久化
 │   ├── contract.py              # RunStore 协议
-│   ├── schema.py                # SQL Schema
-│   └── sqlite.py                # SQLite 实现
+│   ├── schema.py                # PostgreSQL Schema 与索引
+│   └── postgres.py              # PostgreSQL 实现
 ├── application/                 # 应用编排
 │   ├── platform.py              # EvalPlatform 门面
 │   ├── outcome.py / run_ids.py
@@ -449,7 +512,7 @@ from com.ai.eval.api import EvalPlatform, load_task_config
 
 config = load_task_config("examples/configs/task.yaml")
 
-with EvalPlatform(".xie-eval/eval.db") as platform:
+with EvalPlatform(dsn="postgresql://act:act@127.0.0.1:5432/xie_eval") as platform:
     outcome = asyncio.run(platform.run_task(config))
     print(outcome.run.summary.pass_rate)
     print(outcome.artifacts["report_html"])
@@ -460,15 +523,15 @@ with EvalPlatform(".xie-eval/eval.db") as platform:
 ## 测试
 
 ```bash
-uv run pytest          # 111 passed，全离线
+uv run pytest          # 111 passed（使用本机 PostgreSQL 测试库；不可用时自动跳过）
 ```
 
-覆盖配置校验、数据集边界、规则评测、Target 接入（Otel / HTTP）、Trace 转换、并发调度、重试/超时/预算、SQLite 持久化、报告与 A/B 对比。
+覆盖配置校验、数据集边界、规则评测、Target 接入（Otel / HTTP）、Trace 转换、并发调度、重试/超时/预算、PostgreSQL 持久化、报告与 A/B 对比。
 
 ---
 
 ## MVP 边界
 
-已落地：配置、数据集、OTel/HTTP 两种接入、标准 OTLP/HTTP 接收与 trace 查询、OpenInference Trace、规则/Judge、分片并发、优先级队列、重试/超时/预算、SQLite、Markdown/HTML/CSV、A/B 对比、坏 case 导出、阈值告警与 CI 退出码。
+已落地：配置、数据集、OTel/HTTP 两种接入、标准 OTLP/HTTP 接收与 trace 查询、OpenInference Trace、规则/Judge、分片并发、优先级队列、重试/超时/预算、PostgreSQL、运行日志、Markdown/HTML/CSV、A/B 对比、坏 case 导出、阈值告警与 CI 退出码。
 
 暂未落地（设计文档给出扩展路径）：分布式执行、Web UI、多租户、人工标注闭环、Trace 可视化看板、实时运行监控、断点续跑、OpenTelemetry Collector 进程。

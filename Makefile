@@ -10,5 +10,5 @@ demo:
 	uv run xie-eval run -c examples/configs/act_agent_otel.yaml --output-dir demo-output
 
 clean:
-	rm -rf .pytest_cache demo-output .xie-eval runs comparisons
+	rm -rf .pytest_cache demo-output runs comparisons logs
 	find . -type d -name __pycache__ -prune -exec rm -rf {} +

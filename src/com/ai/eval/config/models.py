@@ -63,7 +63,6 @@ class OtelReceiverConfig(_StrictModel):
     auth_header: str = "authorization"
     auth_scheme: str = "Bearer"
     auto_start: bool = True
-    db_path: str | None = None
     max_body_bytes: int = Field(default=32 * 1024 * 1024, ge=1024)
 
 
@@ -120,7 +119,6 @@ class OtelConfig(_StrictModel):
     service_name: str = ""
     endpoint: str | None = None              # OTLP endpoint if needed
     mode: Literal["buffer", "collector"] = "buffer"
-    db_path: str | None = None
     receiver: OtelReceiverConfig | None = None
     correlation: OtelCorrelationConfig | None = None
     agent_command: str | list[str] | None = None

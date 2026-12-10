@@ -123,7 +123,17 @@ class OtlpReceiver:
 
     def handle_post(self, handler: BaseHTTPRequestHandler) -> None:
         path = _normalise_path(urlsplit(handler.path).path)
+        logger.info(
+            "otlp request received path=%s remote=%s content_type=%s "
+            "content_encoding=%s content_length=%s",
+            path,
+            handler.address_string(),
+            handler.headers.get("Content-Type"),
+            handler.headers.get("Content-Encoding"),
+            handler.headers.get("Content-Length"),
+        )
         if path not in self.paths:
+            logger.warning("otlp request rejected: unknown path %s", path)
             _send_json(
                 handler,
                 HTTPStatus.NOT_FOUND,
@@ -131,6 +141,11 @@ class OtlpReceiver:
             )
             return
         if not self._authorized(handler):
+            logger.warning(
+                "otlp request rejected: unauthorized path=%s remote=%s",
+                path,
+                handler.address_string(),
+            )
             _send_json(handler, HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
             return
 
@@ -167,10 +182,24 @@ class OtlpReceiver:
         try:
             spans = decode_otlp(body, content_type)
         except OtlpDecodeError as exc:
+            logger.warning("otlp decode failed path=%s error=%s", path, exc)
             _send_json(handler, HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
+        logger.info(
+            "otlp batch decoded path=%s spans=%d traces=%d",
+            path,
+            len(spans),
+            len({span.get("trace_id") for span in spans if span.get("trace_id")}),
+        )
 
         counts = self.store.save_otel_spans(spans)
+        logger.info(
+            "otlp batch persisted path=%s spans=%d traces=%d trace_ids=%s",
+            path,
+            len(spans),
+            len(counts),
+            ", ".join(counts) or "-",
+        )
         media_type = (content_type or "").split(";", 1)[0].strip().lower()
         is_json = media_type in {"application/json", "text/json"}
         response = encode_otlp_response(json_response=is_json)
@@ -181,11 +210,10 @@ class OtlpReceiver:
             "application/json" if is_json else "application/x-protobuf",
         )
         if self.verbose or spans:
-            logger.info(
-                "received %d span(s) in %d trace(s): %s",
+            logger.debug(
+                "otlp response sent spans=%d traces=%d",
                 len(spans),
                 len(counts),
-                ", ".join(counts) or "-",
             )
 
     def handle_get(self, handler: BaseHTTPRequestHandler) -> None:

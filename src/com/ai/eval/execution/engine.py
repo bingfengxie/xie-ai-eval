@@ -43,6 +43,7 @@ class ExecutionEngine:
         self.retry_config = retries or RetryConfig()
         self.concurrency = concurrency or ConcurrencyConfig()
         self.progress = progress
+        self.run_id = ""
 
     async def run(self, samples: list[EvalSample]) -> list[SampleResult]:
         if not samples:
@@ -62,6 +63,23 @@ class ExecutionEngine:
                 else:
                     result = await self._run_sample(sample, budget)
             completed += 1
+            logger.info(
+                "sample processed run_id=%s sample_id=%s status=%s passed=%s "
+                "attempts=%d metrics=%s latency_ms=%.1f tokens=%d cost_usd=%.6f",
+                self.run_id,
+                result.sample.id,
+                result.target.status,
+                result.passed,
+                result.target.attempts,
+                ",".join(
+                    f"{metric.metric}={metric.score:.4f}"
+                    for metric in result.metrics
+                )
+                or "-",
+                result.target.latency_ms,
+                result.target.total_tokens,
+                result.target.cost_usd,
+            )
             if self.progress is not None:
                 try:
                     self.progress(completed, total, result)
@@ -131,6 +149,17 @@ class ExecutionEngine:
             if attempt < self.retry_config.max_attempts:
                 delay = self.retry_config.initial_backoff_s * (
                     self.retry_config.backoff_multiplier ** (attempt - 1)
+                )
+                logger.warning(
+                    "sample attempt failed, retrying run_id=%s sample_id=%s "
+                    "attempt=%d/%d status=%s error=%s backoff_s=%.3f",
+                    self.run_id,
+                    sample.id,
+                    attempt,
+                    self.retry_config.max_attempts,
+                    result.status,
+                    result.error,
+                    delay,
                 )
                 if delay > 0:
                     await asyncio.sleep(delay)

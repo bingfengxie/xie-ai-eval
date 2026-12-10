@@ -41,13 +41,21 @@ def build_target(
     received OTLP traces from the same database as the evaluation run.
     """
     config.options = config.effective_options()
+    injected = store is not None
+    if injected:
+        # Let collector targets reuse the platform store during construction.
+        config.options["_store"] = store
     factory = _TARGET_TYPES.get(config.type)
     if factory is None:
         known = ", ".join(get_registered_types()) or "(none registered)"
         raise ConfigError(
             f"unknown target type {config.type!r}; known types: {known}"
         )
-    target = factory(config)
+    try:
+        target = factory(config)
+    finally:
+        if injected:
+            config.options.pop("_store", None)
     if store is not None:
         attach = getattr(target, "attach_store", None)
         if callable(attach):

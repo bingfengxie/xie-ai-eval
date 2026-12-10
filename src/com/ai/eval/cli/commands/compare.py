@@ -5,12 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 
-from ...application import EvalPlatform
 from ..console import pct
+from ..context import platform_from_args
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
-    platform = EvalPlatform(args.db)
+    platform = platform_from_args(args)
     try:
         comparison, artifacts = platform.compare(
             args.baseline, args.candidate, output_dir=args.out_dir
