@@ -18,3 +18,5 @@ demo-output/
 *.db-shm
 .DS_Store
 .env
+launch.json
+query.sql
