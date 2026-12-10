@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+
 from com.ai.eval.domain import (
     Alert,
     EvalSample,
@@ -12,6 +14,10 @@ from com.ai.eval.domain import (
 )
 from com.ai.eval.reporting import build_summary
 from com.ai.eval.storage import PostgresStore
+
+
+def _unique(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex}"
 
 
 def _sample_result(sample_id: str = "s1", passed: bool = True) -> SampleResult:
@@ -80,81 +86,111 @@ def _run(
 
 
 def test_save_and_load_run_with_samples_and_metrics(store: PostgresStore) -> None:
-    run = _run("run-1", [_sample_result()])
-    store.save_run(run, [_sample_result()])
-    loaded = store.get_run("run-1")
-    assert loaded is not None
-    assert loaded.summary is not None
-    assert loaded.summary.alerts[0].metric == "demo"
-    assert loaded.task_name == "task"
+    run_id = _unique("run")
+    try:
+        run = _run(run_id, [_sample_result()])
+        store.save_run(run, [_sample_result()])
+        loaded = store.get_run(run_id)
+        assert loaded is not None
+        assert loaded.summary is not None
+        assert loaded.summary.alerts[0].metric == "demo"
+        assert loaded.task_name == "task"
 
-    results = store.get_sample_results("run-1")
-    assert len(results) == 1
-    result = results[0]
-    assert result.sample.metadata == {"tag": "x"}
-    assert result.target.attempts == 2
-    assert result.target.trace.steps[0].attributes.get("doc_ids") == ["d1"]
-    assert [metric.metric for metric in result.metrics] == [
-        "answer_contains",
-        "quality",
-    ]
-    assert result.metrics[0].details == {"nested": {"x": 1}}
-    assert result.passed is True
+        results = store.get_sample_results(run_id)
+        assert len(results) == 1
+        result = results[0]
+        assert result.sample.metadata == {"tag": "x"}
+        assert result.target.attempts == 2
+        assert result.target.trace.steps[0].attributes.get("doc_ids") == ["d1"]
+        assert [metric.metric for metric in result.metrics] == [
+            "answer_contains",
+            "quality",
+        ]
+        assert result.metrics[0].details == {"nested": {"x": 1}}
+        assert result.passed is True
 
-    with PostgresStore(store.dsn) as reopened:
-        assert reopened.get_run("run-1") is not None
-        assert len(reopened.get_sample_results("run-1")) == 1
-        assert reopened.count_runs() == 1
+        with PostgresStore(store.dsn) as reopened:
+            assert reopened.get_run(run_id) is not None
+            assert len(reopened.get_sample_results(run_id)) == 1
+    finally:
+        store.delete_run(run_id)
 
 
 def test_list_runs_newest_first(store: PostgresStore) -> None:
-    store.save_run(
-        _run("old", [_sample_result()], started_at=100.0), [_sample_result()]
-    )
-    store.save_run(
-        _run("new", [_sample_result()], started_at=200.0), [_sample_result()]
-    )
-    runs = store.list_runs()
-    assert [run.id for run in runs] == ["new", "old"]
+    old_id = _unique("old")
+    new_id = _unique("new")
+    try:
+        store.save_run(
+            _run(old_id, [_sample_result()], started_at=100.0), [_sample_result()]
+        )
+        store.save_run(
+            _run(new_id, [_sample_result()], started_at=200.0), [_sample_result()]
+        )
+        own_ids = {old_id, new_id}
+        runs = [run for run in store.list_runs(limit=10_000) if run.id in own_ids]
+        assert [run.id for run in runs] == [new_id, old_id]
+    finally:
+        store.delete_run(old_id)
+        store.delete_run(new_id)
 
 
 def test_upsert_run_updates_status(store: PostgresStore) -> None:
+    run_id = _unique("run")
     run = RunRecord(
-        id="run-1", task_name="t", target_name="x", status="running", started_at=1.0
+        id=run_id, task_name="t", target_name="x", status="running", started_at=1.0
     )
-    store.upsert_run(run)
-    assert store.get_run("run-1").status == "running"  # type: ignore[union-attr]
-    run.status = "completed"
-    run.error = "done"
-    store.upsert_run(run)
-    loaded = store.get_run("run-1")
-    assert loaded.status == "completed"  # type: ignore[union-attr]
-    assert loaded.error == "done"  # type: ignore[union-attr]
+    try:
+        store.upsert_run(run)
+        assert store.get_run(run_id).status == "running"  # type: ignore[union-attr]
+        run.status = "completed"
+        run.error = "done"
+        store.upsert_run(run)
+        loaded = store.get_run(run_id)
+        assert loaded.status == "completed"  # type: ignore[union-attr]
+        assert loaded.error == "done"  # type: ignore[union-attr]
+    finally:
+        store.delete_run(run_id)
 
 
 def test_save_is_idempotent(store: PostgresStore) -> None:
-    run = _run("run-1", [_sample_result()])
-    store.save_run(run, [_sample_result()])
-    store.save_run(run, [_sample_result()])
-    results = store.get_sample_results("run-1")
-    assert len(results) == 1
-    assert len(results[0].metrics) == 2
+    run_id = _unique("run")
+    try:
+        run = _run(run_id, [_sample_result()])
+        store.save_run(run, [_sample_result()])
+        store.save_run(run, [_sample_result()])
+        results = store.get_sample_results(run_id)
+        assert len(results) == 1
+        assert len(results[0].metrics) == 2
+    finally:
+        store.delete_run(run_id)
 
 
 def test_delete_run_cascades(store: PostgresStore) -> None:
-    store.save_run(_run("run-1", [_sample_result()]), [_sample_result()])
-    assert store.delete_run("run-1") is True
-    assert store.get_run("run-1") is None
-    assert store.get_sample_results("run-1") == []
-    assert store.delete_run("missing") is False
+    run_id = _unique("run")
+    missing_id = _unique("missing")
+    try:
+        store.save_run(_run(run_id, [_sample_result()]), [_sample_result()])
+        assert store.delete_run(run_id) is True
+        assert store.get_run(run_id) is None
+        assert store.get_sample_results(run_id) == []
+        assert store.delete_run(missing_id) is False
+    finally:
+        store.delete_run(run_id)
 
 
 def test_missing_run_returns_none(store: PostgresStore) -> None:
-    assert store.get_run("nope") is None
-    assert store.get_sample_results("nope") == []
+    missing_id = _unique("missing")
+    assert store.get_run(missing_id) is None
+    assert store.get_sample_results(missing_id) == []
 
 
 def test_count_runs(store: PostgresStore) -> None:
-    store.save_run(_run("run-1", [_sample_result()]), [_sample_result()])
-    assert store.count_runs() == 1
-    assert store.get_run("run-1") is not None
+    run_id = _unique("run")
+    before = store.count_runs()
+    try:
+        store.save_run(_run(run_id, [_sample_result()]), [_sample_result()])
+        assert store.count_runs() == before + 1
+        assert store.get_run(run_id) is not None
+    finally:
+        store.delete_run(run_id)
+    assert store.count_runs() == before

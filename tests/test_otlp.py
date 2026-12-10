@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import json
+import uuid
 
 import httpx
 import pytest
@@ -19,6 +20,27 @@ from com.ai.eval.domain import EvalSample
 from com.ai.eval.otlp import OtlpReceiver, decode_otlp
 from com.ai.eval.storage import PostgresStore
 from com.ai.eval.targets.registry import build_target
+
+
+def _unique(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex}"
+
+
+def _trace_id() -> str:
+    return uuid.uuid4().hex
+
+
+def _delete_traces(store: PostgresStore, *trace_ids: str) -> None:
+    ids = [trace_id for trace_id in trace_ids if trace_id]
+    if not ids:
+        return
+    with store._lock, store._conn.transaction():
+        store._conn.execute(
+            "DELETE FROM otel_spans WHERE trace_id = ANY(%s)", (ids,)
+        )
+        store._conn.execute(
+            "DELETE FROM otel_traces WHERE trace_id = ANY(%s)", (ids,)
+        )
 
 
 def _kv(key: str, value):
@@ -126,8 +148,9 @@ def test_decode_otlp_json_payload() -> None:
 
 
 def test_receiver_persists_protobuf_and_queries(store: PostgresStore) -> None:
+    trace_id = _trace_id()
+    before = store.count_otel_traces()
     receiver = OtlpReceiver(store, host="127.0.0.1", port=0).start()
-    trace_id = "c" * 32
     try:
         response = httpx.post(
             f"{receiver.base_url}/v1/traces",
@@ -151,16 +174,17 @@ def test_receiver_persists_protobuf_and_queries(store: PostgresStore) -> None:
         assert trace["spans"][0]["attributes"]["openinference.span.kind"] == "TOOL"
 
         listing = httpx.get(f"{receiver.base_url}/api/traces", timeout=5).json()
-        assert listing["count"] == 1
-        assert listing["traces"][0]["trace_id"] == trace_id
+        assert any(item["trace_id"] == trace_id for item in listing["traces"])
 
         health = httpx.get(f"{receiver.base_url}/healthz", timeout=5).json()
-        assert health["traces"] == 1
+        assert health["traces"] == before + 1
     finally:
         receiver.stop()
+        _delete_traces(store, trace_id)
 
 
 def test_receiver_accepts_gzip_json_and_optional_auth(store: PostgresStore) -> None:
+    trace_id = _trace_id()
     receiver = OtlpReceiver(
         store, host="127.0.0.1", port=0, auth_token="secret"
     ).start()
@@ -177,7 +201,7 @@ def test_receiver_accepts_gzip_json_and_optional_auth(store: PostgresStore) -> N
                         {
                             "spans": [
                                 {
-                                    "traceId": "d" * 32,
+                                    "traceId": trace_id,
                                     "spanId": "3333333333333333",
                                     "name": "act-agent",
                                     "startTimeUnixNano": "1",
@@ -211,7 +235,7 @@ def test_receiver_accepts_gzip_json_and_optional_auth(store: PostgresStore) -> N
             timeout=5,
         )
         assert authorized.status_code == 200
-        assert store.get_otel_trace("d" * 32) is not None
+        assert store.get_otel_trace(trace_id) is not None
 
         api_key = httpx.post(
             url,
@@ -222,6 +246,7 @@ def test_receiver_accepts_gzip_json_and_optional_auth(store: PostgresStore) -> N
         assert api_key.status_code == 200
     finally:
         receiver.stop()
+        _delete_traces(store, trace_id)
 
 
 def _collector_config(
@@ -313,122 +338,162 @@ def _save_trace(
 
 
 async def test_collector_target_correlates_and_converts_trace(store: PostgresStore) -> None:
-    trace_id = "e" * 32
-    _save_trace(store, trace_id, sample_id="s-1")
-    target = build_target(_collector_config(), store=store)
-    target.run_id = "run-1"
+    trace_id = _trace_id()
+    sample_id = _unique("s")
+    run_id = _unique("run")
     try:
-        result = await target.run(EvalSample(id="s-1", input="新建活动"))
-    finally:
-        target.close()
+        _save_trace(store, trace_id, sample_id=sample_id)
+        target = build_target(_collector_config(), store=store)
+        target.run_id = run_id
+        try:
+            result = await target.run(EvalSample(id=sample_id, input="新建活动"))
+        finally:
+            target.close()
 
-    assert result.status == "success"
-    assert result.output == "已创建活动 中秋节16"
-    assert result.prompt_tokens == 100
-    assert result.completion_tokens == 20
-    kinds = {step.kind for step in result.trace.steps}
-    assert {"TOOL", "LLM"} <= kinds
-    trace = store.get_otel_trace(trace_id)
-    assert trace is not None
-    assert trace["claimed_by_run"] == "run-1"
-    assert trace["claimed_sample_id"] == "s-1"
+        assert result.status == "success"
+        assert result.output == "已创建活动 中秋节16"
+        assert result.prompt_tokens == 100
+        assert result.completion_tokens == 20
+        kinds = {step.kind for step in result.trace.steps}
+        assert {"TOOL", "LLM"} <= kinds
+        trace = store.get_otel_trace(trace_id)
+        assert trace is not None
+        assert trace["claimed_by_run"] == run_id
+        assert trace["claimed_sample_id"] == sample_id
+    finally:
+        _delete_traces(store, trace_id)
 
 
 async def test_collector_waits_for_ok_trace_when_error_trace_arrives_first(store: PostgresStore) -> None:
-    _save_trace(store, "f" * 32, sample_id="s-2", status_code=2)
-    target = build_target(_collector_config(), store=store)
-    target.run_id = "run-2"
+    trace_id = _trace_id()
+    sample_id = _unique("s")
+    run_id = _unique("run")
     try:
-        result = await target.run(EvalSample(id="s-2", input="新建活动"))
+        _save_trace(store, trace_id, sample_id=sample_id, status_code=2)
+        target = build_target(_collector_config(), store=store)
+        target.run_id = run_id
+        try:
+            result = await target.run(EvalSample(id=sample_id, input="新建活动"))
+        finally:
+            target.close()
+        assert result.status == "timeout"
+        assert "no OTLP trace" in (result.error or "")
     finally:
-        target.close()
-    assert result.status == "timeout"
-    assert "no OTLP trace" in (result.error or "")
+        _delete_traces(store, trace_id)
 
 
 async def test_collector_switches_to_ok_trace_when_it_arrives(store: PostgresStore) -> None:
-    _save_trace(store, "f" * 32, sample_id="s-9", status_code=2)
-    target = build_target(_collector_config(), store=store)
-    target.run_id = "run-9"
-    task = asyncio.create_task(
-        target.run(EvalSample(id="s-9", input="新建活动"))
-    )
-    await asyncio.sleep(0.05)
-    _save_trace(store, "9" * 32, sample_id="s-9")
+    error_trace_id = _trace_id()
+    ok_trace_id = _trace_id()
+    sample_id = _unique("s")
+    run_id = _unique("run")
     try:
-        result = await task
+        _save_trace(store, error_trace_id, sample_id=sample_id, status_code=2)
+        target = build_target(_collector_config(), store=store)
+        target.run_id = run_id
+        task = asyncio.create_task(
+            target.run(EvalSample(id=sample_id, input="新建活动"))
+        )
+        await asyncio.sleep(0.05)
+        _save_trace(store, ok_trace_id, sample_id=sample_id)
+        try:
+            result = await task
+        finally:
+            target.close()
+        assert result.status == "success"
+        assert "中秋节16" in result.output
     finally:
-        target.close()
-    assert result.status == "success"
-    assert "中秋节16" in result.output
+        _delete_traces(store, error_trace_id, ok_trace_id)
 
 
 async def test_collector_prefers_exact_sample_id_over_session_fallback(store: PostgresStore) -> None:
-    primary_id = "a1" * 16
-    fallback_id = "b2" * 16
-    _save_trace(store, primary_id, sample_id="s-p", session_id="sess-shared")
-    # More recent trace that only carries session_id must not win.
-    _save_trace(
-        store,
-        fallback_id,
-        sample_id="other",
-        include_sample_id=False,
-        session_id="sess-shared",
-    )
-    target = build_target(_collector_config(fallback_after_s=0), store=store)
-    target.run_id = "run-p"
+    primary_id = _trace_id()
+    fallback_id = _trace_id()
+    sample_id = _unique("s")
+    other_sample_id = _unique("s-other")
+    session_id = _unique("sess")
+    run_id = _unique("run")
     try:
-        result = await target.run(
-            EvalSample(
-                id="s-p", input="新建活动", metadata={"session_id": "sess-shared"}
-            )
+        _save_trace(store, primary_id, sample_id=sample_id, session_id=session_id)
+        # More recent trace that only carries session_id must not win.
+        _save_trace(
+            store,
+            fallback_id,
+            sample_id=other_sample_id,
+            include_sample_id=False,
+            session_id=session_id,
         )
-    finally:
-        target.close()
+        target = build_target(_collector_config(fallback_after_s=0), store=store)
+        target.run_id = run_id
+        try:
+            result = await target.run(
+                EvalSample(
+                    id=sample_id, input="新建活动", metadata={"session_id": session_id}
+                )
+            )
+        finally:
+            target.close()
 
-    assert result.status == "success"
-    assert store.get_otel_trace(primary_id)["claimed_by_run"] == "run-p"
-    assert store.get_otel_trace(fallback_id)["claimed_by_run"] is None
+        assert result.status == "success"
+        assert store.get_otel_trace(primary_id)["claimed_by_run"] == run_id
+        assert store.get_otel_trace(fallback_id)["claimed_by_run"] is None
+    finally:
+        _delete_traces(store, primary_id, fallback_id)
 
 
 async def test_collector_falls_back_to_session_id(store: PostgresStore) -> None:
-    trace_id = "b3" * 16
-    _save_trace(
-        store,
-        trace_id,
-        sample_id="other",
-        include_sample_id=False,
-        session_id="sess-only",
-    )
-    target = build_target(_collector_config(fallback_after_s=0), store=store)
-    target.run_id = "run-f"
+    trace_id = _trace_id()
+    sample_id = _unique("s")
+    other_sample_id = _unique("s-other")
+    session_id = _unique("sess")
+    run_id = _unique("run")
     try:
-        result = await target.run(
-            EvalSample(
-                id="s-f", input="新建活动", metadata={"session_id": "sess-only"}
-            )
+        _save_trace(
+            store,
+            trace_id,
+            sample_id=other_sample_id,
+            include_sample_id=False,
+            session_id=session_id,
         )
-    finally:
-        target.close()
+        target = build_target(_collector_config(fallback_after_s=0), store=store)
+        target.run_id = run_id
+        try:
+            result = await target.run(
+                EvalSample(
+                    id=sample_id, input="新建活动", metadata={"session_id": session_id}
+                )
+            )
+        finally:
+            target.close()
 
-    assert result.status == "success"
-    assert store.get_otel_trace(trace_id)["claimed_by_run"] == "run-f"
+        assert result.status == "success"
+        assert store.get_otel_trace(trace_id)["claimed_by_run"] == run_id
+    finally:
+        _delete_traces(store, trace_id)
 
 
 async def test_collector_uses_explicit_trace_id(store: PostgresStore) -> None:
-    trace_id = "1" * 32
-    _save_trace(store, trace_id, sample_id="other")
-    cfg = _collector_config()
-    target = build_target(cfg, store=store)
-    target.run_id = "run-3"
+    trace_id = _trace_id()
+    sample_id = _unique("s")
+    other_sample_id = _unique("s-other")
+    run_id = _unique("run")
     try:
-        result = await target.run(
-            EvalSample(id="s-3", input="新建活动", metadata={"trace_id": trace_id})
-        )
+        _save_trace(store, trace_id, sample_id=other_sample_id)
+        cfg = _collector_config()
+        target = build_target(cfg, store=store)
+        target.run_id = run_id
+        try:
+            result = await target.run(
+                EvalSample(
+                    id=sample_id, input="新建活动", metadata={"trace_id": trace_id}
+                )
+            )
+        finally:
+            target.close()
+        assert result.status == "success"
+        assert "中秋节16" in result.output
     finally:
-        target.close()
-    assert result.status == "success"
-    assert "中秋节16" in result.output
+        _delete_traces(store, trace_id)
 
 
 def test_protobuf_decoder_rejects_unsupported_content_type() -> None:

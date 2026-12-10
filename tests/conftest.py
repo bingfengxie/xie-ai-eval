@@ -26,25 +26,15 @@ def pg_dsn() -> str:
     return TEST_DSN
 
 
-def _clear(store: PostgresStore) -> None:
-    # Tests share the xie_eval database with normal runs.  Reset the tables
-    # before and after every test so cases cannot observe each other's rows.
-    with store._lock, store._conn.transaction():
-        store._conn.execute("DELETE FROM sample_metrics")
-        store._conn.execute("DELETE FROM samples")
-        store._conn.execute("DELETE FROM runs")
-        store._conn.execute("DELETE FROM otel_spans")
-        store._conn.execute("DELETE FROM otel_traces")
-
-
 @pytest.fixture
 def store(pg_dsn: str) -> Iterator[PostgresStore]:
+    # Tests share the xie_eval database with normal runs.  Each test uses
+    # unique ids and removes only the rows it created, so no table-wide reset
+    # is performed here.
     instance = PostgresStore(pg_dsn)
-    _clear(instance)
     try:
         yield instance
     finally:
-        _clear(instance)
         instance.close()
 
 
