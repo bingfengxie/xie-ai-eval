@@ -20,6 +20,13 @@ from ..execution import (
     ScheduledJob,
     evaluate_metrics,
 )
+from ..hitl import (
+    aggregate_hitl_state,
+    build_hitl_chain,
+    hitl_verdict,
+    is_resume_trace,
+    latest_hitl,
+)
 from ..logging_setup import (
     reset_run_id,
     reset_trace_id,
@@ -42,13 +49,6 @@ from ..reporting import (
 )
 from ..reporting import (
     export_badcases as build_badcases,
-)
-from ..hitl import (
-    aggregate_hitl_state,
-    build_hitl_chain,
-    hitl_verdict,
-    is_resume_trace,
-    latest_hitl,
 )
 from ..storage import PostgresStore, RunStore, resolve_dsn
 from ..targets import build_target
@@ -705,7 +705,7 @@ class EvalPlatform:
                 run_id=run.id,
                 since=since,
             )
-        except Exception:  # noqa: BLE001 - chain repair is best effort
+        except Exception:
             logger.exception(
                 "failed to load HITL trace chain run_id=%s sample_id=%s",
                 run.id,

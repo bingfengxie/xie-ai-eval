@@ -91,31 +91,41 @@ def render_html(run: RunRecord, results: list[SampleResult]) -> str:
     )
 
     hitl_html = ""
-    hitl_samples = [sample for sample in results if sample.target.hitl is not None]
+    hitl_samples = [
+        sample
+        for sample in results
+        if sample.target.hitl is not None or sample.target.hitl_chain
+    ]
     if hitl_samples:
         rows = []
         for sample in hitl_samples:
-            hitl = sample.target.hitl
-            tools = ", ".join(
-                str(call.get("name"))
-                for call in hitl.tool_calls
-                if call.get("name")
+            chain = sample.target.hitl_chain or (
+                [sample.target.hitl] if sample.target.hitl else []
             )
-            rows.append(
-                "<tr>"
-                f"<td><code>{html_escape(sample.sample.id)}</code></td>"
-                f"<td>{html_escape(sample.target.status)}</td>"
-                f"<td>{html_escape(hitl.state)}</td>"
-                f"<td>{html_escape(tools or '-')}</td>"
-                f"<td><code>{html_escape(hitl.preview_trace_id or '-')}</code></td>"
-                f"<td><code>{html_escape(hitl.final_trace_id or '-')}</code></td>"
-                f"<td>{html_escape(hitl.reason or '-')}</td>"
-                "</tr>"
-            )
+            for hitl in chain:
+                tools = ", ".join(
+                    str(call.get("name"))
+                    for call in hitl.tool_calls
+                    if call.get("name")
+                )
+                rows.append(
+                    "<tr>"
+                    f"<td><code>{html_escape(sample.sample.id)}</code></td>"
+                    f"<td>{html_escape(sample.target.status)}</td>"
+                    f"<td>{hitl.seq}</td>"
+                    f"<td>{html_escape(hitl.state)}</td>"
+                    f"<td>{html_escape(tools or '-')}</td>"
+                    f"<td><code>{html_escape(hitl.previous_trace_id or '-')}</code></td>"
+                    f"<td><code>{html_escape(hitl.preview_trace_id or '-')}</code></td>"
+                    f"<td><code>{html_escape(hitl.final_trace_id or '-')}</code></td>"
+                    f"<td>{html_escape(hitl.reason or '-')}</td>"
+                    "</tr>"
+                )
         hitl_html = (
-            f"<h2>HITL samples ({len(hitl_samples)})</h2>"
-            "<table><thead><tr><th>Sample</th><th>Status</th><th>HITL state</th>"
-            "<th>Tools</th><th>Preview trace</th><th>Final trace</th><th>Reason</th>"
+            f"<h2>HITL interactions ({len(hitl_samples)} sample(s))</h2>"
+            "<table><thead><tr><th>Sample</th><th>Status</th><th>Seq</th>"
+            "<th>HITL state</th><th>Tools</th><th>Previous trace</th>"
+            "<th>Preview trace</th><th>Final trace</th><th>Reason</th>"
             "</tr></thead><tbody>"
             + "".join(rows)
             + "</tbody></table>"

@@ -348,6 +348,6 @@ def aggregate_hitl_state(chain: list[HitlInfo]) -> HitlState | None:
         return "awaiting_confirmation"
     if any(item.state == "expired" for item in chain):
         return "expired"
-    if any(item.state == "cancelled" for item in chain):
-        return "cancelled"
-    return "approved"
+    # The last decision describes where the business flow ended; an earlier
+    # cancelled write may have been followed by a later approved one.
+    return chain[-1].state

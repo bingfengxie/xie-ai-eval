@@ -49,6 +49,10 @@ def export_badcases(
                 if sample.target.hitl is not None
                 else None
             ),
+            "hitl_chain": [
+                interaction.model_dump(mode="json")
+                for interaction in sample.target.hitl_chain
+            ],
         }
         lines.append(json.dumps(record, ensure_ascii=False, default=str))
     return "\n".join(lines) + ("\n" if lines else "")

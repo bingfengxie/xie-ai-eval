@@ -22,7 +22,6 @@ import asyncio
 import json
 import logging
 import os
-import re
 import time
 import uuid
 from typing import Any
@@ -757,7 +756,7 @@ class OtelTarget(BaseTarget):
                 run_id=self.run_id,
                 since=since,
             )
-        except Exception:  # noqa: BLE001 - chain metadata must not break eval
+        except Exception:
             logger.exception(
                 "failed to load HITL trace chain run_id=%s sample_id=%s",
                 self.run_id,

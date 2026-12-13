@@ -30,6 +30,7 @@ from com.ai.eval.domain import (
 )
 from com.ai.eval.evaluators.rules import ContainsEvaluator
 from com.ai.eval.execution import evaluate_metrics
+from com.ai.eval.hitl import aggregate_hitl_state, build_hitl_chain
 from com.ai.eval.reporting import build_summary, derive_run_status
 from com.ai.eval.storage import PostgresStore
 from com.ai.eval.targets.registry import build_target
@@ -252,7 +253,6 @@ async def test_hitl_driver_approved_waits_for_resume(
     sample_id = _unique("s")
     run_id = _unique("run")
     try:
-        _save_hitl_preview(store, preview_id, sample_id)
         target = build_target(
             _collector_config(agent_command=_fake_driver(tmp_path, "approved")),
             store=store,
@@ -261,7 +261,9 @@ async def test_hitl_driver_approved_waits_for_resume(
         task = asyncio.create_task(
             target.run(EvalSample(id=sample_id, input="删除活动"))
         )
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0.05)
+        _save_hitl_preview(store, preview_id, sample_id)
+        await asyncio.sleep(0.05)
         _save_resume(
             store,
             resume_id,
@@ -278,9 +280,10 @@ async def test_hitl_driver_approved_waits_for_resume(
         assert result.output == "已删除活动 7"
         assert result.hitl is not None
         assert result.hitl.state == "approved"
-        # preview_trace_id is backfilled by the multi-HITL chain reconstruction
-        # (immediate approval can select the /resume trace first).
+        assert result.hitl.preview_trace_id == preview_id
         assert result.hitl.final_trace_id == resume_id
+        assert len(result.hitl_chain) == 1
+        assert result.hitl_chain[0].preview_trace_id == preview_id
         assert store.get_otel_trace(resume_id)["claimed_by_run"] == run_id
     finally:
         _delete_traces(store, preview_id, resume_id)
@@ -294,7 +297,6 @@ async def test_hitl_cancelled_resume_is_evaluated(
     sample_id = _unique("s")
     run_id = _unique("run")
     try:
-        _save_hitl_preview(store, preview_id, sample_id)
         target = build_target(
             _collector_config(agent_command=_fake_driver(tmp_path, "cancelled")),
             store=store,
@@ -303,7 +305,9 @@ async def test_hitl_cancelled_resume_is_evaluated(
         task = asyncio.create_task(
             target.run(EvalSample(id=sample_id, input="删除活动"))
         )
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0.05)
+        _save_hitl_preview(store, preview_id, sample_id)
+        await asyncio.sleep(0.05)
         _save_resume(
             store,
             resume_id,
@@ -320,6 +324,7 @@ async def test_hitl_cancelled_resume_is_evaluated(
         assert result.error is None
         assert result.hitl is not None
         assert result.hitl.state == "cancelled"
+        assert result.hitl.preview_trace_id == preview_id
         assert "取消" in result.output
     finally:
         _delete_traces(store, preview_id, resume_id)
@@ -380,6 +385,7 @@ async def test_reconcile_attaches_late_resume_trace(
         assert row["hitl_state"] == "awaiting_confirmation"
         assert row["preview_trace_id"] == preview_id
 
+        _save_hitl_preview(store, preview_id, sample_id)
         _save_resume(
             store,
             resume_id,
@@ -396,7 +402,18 @@ async def test_reconcile_attaches_late_resume_trace(
         assert restored.target.status == "success"
         assert restored.target.hitl is not None
         assert restored.target.hitl.state == "approved"
+        assert restored.target.hitl.preview_trace_id == preview_id
         assert restored.target.hitl.final_trace_id == resume_id
+        assert len(restored.target.hitl_chain) == 1
+        hitl_rows = store._conn.execute(
+            "SELECT seq, state, preview_trace_id, final_trace_id "
+            "FROM sample_hitl WHERE run_id = %s AND sample_id = %s "
+            "ORDER BY seq",
+            (run_id, sample_id),
+        ).fetchall()
+        assert len(hitl_rows) == 1
+        assert hitl_rows[0]["preview_trace_id"] == preview_id
+        assert hitl_rows[0]["final_trace_id"] == resume_id
         assert restored.metrics and restored.metrics[0].passed
         row = store._conn.execute(
             "SELECT hitl_state, final_trace_id FROM samples "
@@ -408,6 +425,140 @@ async def test_reconcile_attaches_late_resume_trace(
     finally:
         store.delete_run(run_id)
         _delete_traces(store, preview_id, resume_id)
+
+
+def _hitl_span(
+    trace_id: str,
+    span_id: str,
+    parent: str,
+    tool: str,
+    *,
+    verdict: str | None = None,
+) -> dict:
+    action = (
+        "delete"
+        if "delete" in tool
+        else "update"
+        if "update" in tool
+        else "create"
+    )
+    attrs = {
+        "langsmith.metadata.hitl_required": True,
+        "langsmith.metadata.write_tools": json.dumps([tool]),
+        "langsmith.metadata.tool_args": json.dumps(
+            [{"tool": tool, "args": {"id": 7}}]
+        ),
+        "langsmith.metadata.session_id": "sess-chain",
+        "langsmith.metadata.thread_id": "thread-chain",
+        "xie_eval.sample_id": "s-chain",
+    }
+    if verdict:
+        attrs["langsmith.metadata.hitl_verdict"] = verdict
+    events = []
+    if verdict is None:
+        message = (
+            "GraphInterrupt((Interrupt(value={'type': 'confirmation', "
+            f"'action': '{action}', 'confirm_prompt': '确认', "
+            f"'tool_calls': [{{'name': '{tool}', 'args': {{'id': 7}}}}]}}, "
+            f"id='int-{tool}'),))"
+        )
+        events = [
+            {
+                "name": "exception",
+                "time_unix_nano": 1,
+                "attributes": {
+                    "exception.type": "Exception",
+                    "exception.message": message,
+                },
+            }
+        ]
+    return _span(
+        trace_id,
+        span_id,
+        f"{tool}",
+        parent=parent,
+        status=2 if verdict is None else 1,
+        attributes=attrs,
+        events=events,
+    )
+
+
+def _trace(trace_id: str, start_ns: int, root: str, spans: list[dict]) -> dict:
+    return {
+        "trace_id": trace_id,
+        "root_span_name": root,
+        "start_time_unix_nano": start_ns,
+        "end_time_unix_nano": start_ns + 1_000_000,
+        "received_at": start_ns / 1e9,
+        "spans": spans,
+    }
+
+
+def test_build_hitl_chain_handles_multiple_rounds_and_out_of_order() -> None:
+    t1, t2, t3, t4 = (_trace_id() for _ in range(4))
+    traces = [
+        _trace(t1, 1_000_000_000, "POST /v1/sessions/x/messages", []),
+        _trace(
+            t2,
+            2_000_000_000,
+            "POST /v1/sessions/x/messages",
+            [_hitl_span(t2, "s2", "", "create_big_activity")],
+        ),
+        # The resume that approves #1 and immediately triggers #2.
+        _trace(
+            t3,
+            3_000_000_000,
+            "POST /v1/sessions/x/resume",
+            [
+                _hitl_span(
+                    t3, "s3-verdict", "", "create_big_activity", verdict="confirm"
+                ),
+                _hitl_span(t3, "s3-next", "", "update_big_activity"),
+            ],
+        ),
+        _trace(
+            t4,
+            4_000_000_000,
+            "POST /v1/sessions/x/resume",
+            [
+                _hitl_span(
+                    t4, "s4-verdict", "", "update_big_activity", verdict="confirm"
+                )
+            ],
+        ),
+    ]
+    chain = build_hitl_chain(list(reversed(traces)))
+
+    assert len(chain) == 2
+    assert aggregate_hitl_state(chain) == "approved"
+    first, second = chain
+    assert first.seq == 1
+    assert first.previous_trace_id == t1
+    assert first.preview_trace_id == t2
+    assert first.final_trace_id == t3
+    assert second.seq == 2
+    assert second.previous_trace_id == t2
+    assert second.preview_trace_id == t3
+    assert second.final_trace_id == t4
+    assert second.tool_calls[0]["name"] == "update_big_activity"
+
+
+def test_build_hitl_chain_links_missing_preview_to_previous_trace() -> None:
+    t1, t2 = _trace_id(), _trace_id()
+    traces = [
+        _trace(t1, 1_000_000_000, "POST /v1/sessions/x/messages", []),
+        _trace(
+            t2,
+            2_000_000_000,
+            "POST /v1/sessions/x/resume",
+            [_hitl_span(t2, "s2", "", "delete_big_activity", verdict="confirm")],
+        ),
+    ]
+    chain = build_hitl_chain(traces)
+    assert len(chain) == 1
+    assert chain[0].inferred is True
+    assert chain[0].preview_trace_id == t1
+    assert chain[0].final_trace_id == t2
 
 
 def test_summary_counts_pending_separately() -> None:
@@ -427,6 +578,68 @@ def test_summary_counts_pending_separately() -> None:
     cancelled_summary = build_summary([cancelled], [])
     assert cancelled_summary.cancelled == 1
     assert derive_run_status(cancelled_summary) == "completed"
+
+
+async def test_reconcile_backfills_preview_for_approved(
+    store: PostgresStore,
+) -> None:
+    run_id = _unique("run")
+    sample_id = _unique("s")
+    preview_id = _trace_id()
+    resume_id = _trace_id()
+    config = TaskConfig(
+        name="hitl-backfill",
+        dataset=DatasetConfig(path="/tmp/hitl.jsonl"),
+        target=_collector_config(),
+        evaluators=[EvaluatorConfig(type="contains", name="answer")],
+    )
+    sample = EvalSample(id=sample_id, input="删除活动", expected=["已删除"])
+    approved = SampleResult(
+        sample=sample,
+        target=TargetResult(
+            sample_id=sample_id,
+            status="success",
+            output="已删除活动 7",
+            hitl=HitlInfo(
+                state="approved",
+                final_trace_id=resume_id,
+                received_at=time.time() - 5,
+            ),
+        ),
+        metrics=[],
+        passed=True,
+    )
+    run = RunRecord(
+        id=run_id,
+        task_name=config.name,
+        target_name="act-agent",
+        status="completed",
+        started_at=time.time() - 30,
+        finished_at=time.time() - 20,
+        config=config.model_dump(mode="json"),
+    )
+    try:
+        store.save_run(run, [approved])
+        _save_hitl_preview(store, preview_id, sample_id)
+        _save_resume(
+            store,
+            resume_id,
+            sample_id,
+            answer="已删除活动 7",
+            verdict="confirm",
+        )
+        platform = EvalPlatform(store=store)
+        outcome = await platform.reconcile_run(run_id, write_reports=False)
+        assert outcome["reconciled"] == 0
+        restored = store.get_sample_results(run_id)[0]
+        assert restored.target.hitl is not None
+        assert restored.target.hitl.state == "approved"
+        assert restored.target.hitl.preview_trace_id == preview_id
+        assert restored.target.hitl.final_trace_id == resume_id
+        assert len(restored.target.hitl_chain) == 1
+    finally:
+        store.delete_run(run_id)
+        _delete_traces(store, preview_id, resume_id)
 
 
 async def test_reconcile_expires_stale_pending(store: PostgresStore) -> None:

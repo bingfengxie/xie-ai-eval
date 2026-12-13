@@ -54,27 +54,39 @@ def render_markdown(run: RunRecord, results: list[SampleResult]) -> str:
         )
     lines.append("")
 
-    hitl_samples = [sample for sample in results if sample.target.hitl is not None]
+    hitl_samples = [
+        sample
+        for sample in results
+        if sample.target.hitl is not None or sample.target.hitl_chain
+    ]
     if hitl_samples:
-        lines.append(f"## HITL samples ({len(hitl_samples)})")
+        lines.append(f"## HITL interactions ({len(hitl_samples)} sample(s))")
         lines.append("")
         lines.append(
-            "| Sample | Status | HITL state | Tools | Preview trace | Final trace | Reason |"
+            "| Sample | Status | Seq | HITL state | Tools | Previous trace | "
+            "Preview trace | Final trace | Reason |"
         )
-        lines.append("| --- | --- | --- | --- | --- | --- | --- |")
+        lines.append(
+            "| --- | --- | ---: | --- | --- | --- | --- | --- | --- |"
+        )
         for sample in hitl_samples:
-            hitl = sample.target.hitl
-            tools = ", ".join(
-                str(call.get("name"))
-                for call in hitl.tool_calls
-                if call.get("name")
+            chain = sample.target.hitl_chain or (
+                [sample.target.hitl] if sample.target.hitl else []
             )
-            lines.append(
-                f"| `{sample.sample.id}` | `{sample.target.status}` | "
-                f"`{hitl.state}` | {md_cell(tools or '-')} | "
-                f"`{hitl.preview_trace_id or '-'}` | `{hitl.final_trace_id or '-'}` | "
-                f"{md_cell(hitl.reason or '-')} |"
-            )
+            for hitl in chain:
+                tools = ", ".join(
+                    str(call.get("name"))
+                    for call in hitl.tool_calls
+                    if call.get("name")
+                )
+                lines.append(
+                    f"| `{sample.sample.id}` | `{sample.target.status}` | "
+                    f"{hitl.seq} | `{hitl.state}` | {md_cell(tools or '-')} | "
+                    f"`{hitl.previous_trace_id or '-'}` | "
+                    f"`{hitl.preview_trace_id or '-'}` | "
+                    f"`{hitl.final_trace_id or '-'}` | "
+                    f"{md_cell(hitl.reason or '-')} |"
+                )
         lines.append("")
 
     failures = [

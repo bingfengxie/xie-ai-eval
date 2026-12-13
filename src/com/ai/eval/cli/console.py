@@ -49,6 +49,9 @@ def progress_printer(task_name: str):
             hitl_suffix = f" hitl={hitl.state}"
             if tool_names:
                 hitl_suffix += f" tools={tool_names}"
+            chain_size = len(result.target.hitl_chain)
+            if chain_size > 1:
+                hitl_suffix += f" rounds={chain_size}"
             if hitl.reason:
                 hitl_suffix += f" reason={hitl.reason}"
         if not detail and not result.passed:

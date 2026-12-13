@@ -257,14 +257,35 @@ correlation:
     expire_after_s: 86400  # pending 过期时间
 ```
 
-- 未审批（驱动 `defer` 或无审批信号）：运行立即返回 `hitl_pending`，样本写入
-  `samples.hitl_*` 列（`hitl_state` / `hitl_json` / `preview_trace_id` /
-  `final_trace_id`），控制台显示 `HITL`，报告单独列出，不算失败。
+- 未审批（驱动 `defer` 或无审批信号）：运行立即返回 `hitl_pending`，控制台显示
+  `HITL`，报告单独列出，不算失败。
 - 驱动已立即审批（`hitl.state=approved/cancelled`）：resume trace 是本次操作的
   连续结果，本次运行会等待其到达并正常评测；这里等待的是 trace 到达，不是人工决定。
 - 不存在固定的 in-run 审批等待时间（不再支持 `wait` 模式）：真实用户的审批可能
   几秒或几小时后才发生，统一交给 `reconcile`。
 - 审批通过/拒绝后，最终 trace 会正常评测；拒绝场景由数据集期望决定通过与否。
+
+**多次 HITL 与持久化**
+
+一条业务可能多次触发 HITL（一次写操作批 = 一条交互）。持久化到 `sample_hitl`
+子表，每个交互一行：
+
+```text
+seq | state | action | tool_calls | interrupt_ids
+previous_trace_id | preview_trace_id | final_trace_id | inferred
+```
+
+- `preview_trace_id`：包含 interrupt span 的那条流程 trace，永远来自实际 trace；
+- `final_trace_id`：解决该次审批的 `/resume` trace；
+- `previous_trace_id`：该 preview 在样本时间线上紧邻的前一条 trace；
+- 同一 trace 可以同时是上一轮的 `final_trace_id` 和下一轮的
+  `preview_trace_id`（resume 后再次触发写操作）；
+- 链按 trace 开始时间重建，与 OTLP 到达顺序无关；
+- 立即审批时即使先查到 `/resume` trace，链重建也会回填 preview；`reconcile`
+  同样会对已 `approved/cancelled` 但缺 preview 的样本做 backfill；
+- `samples.hitl_*` 列保留聚合值（`hitl_state` / `hitl_json` 完整链 /
+  首个 preview / 最后一个 final）。
+
 - 延迟审批（如数小时后）：启动常驻接收器保存 `/resume` trace，再执行
 
   ```bash
@@ -273,13 +294,21 @@ correlation:
   xie-eval reconcile --run-id <id> --watch    # 持续轮询
   ```
 
-  命令会更新 samples / sample_metrics / run summary 并重新生成报告。
-- 驱动侧通过数据集 metadata 控制审批行为：
+  命令会更新 samples / sample_hitl / sample_metrics / run summary 并重新生成报告。
+- 驱动侧支持多轮审批：
 
   ```json
-  "hitl": {"decision": "confirm | reject | defer", "delay_s": 0}
+  "hitl": {
+    "decision": "confirm | reject | defer",
+    "decisions": ["confirm", "reject"],
+    "confirmations": ["确认创建 X", "确认修改 X"],
+    "delay_s": 0,
+    "max_rounds": 5
+  }
   ```
-  `defer` 表示本轮不审批，留给后续 `reconcile`。
+
+  `decisions` 按轮次消费；未配置时每轮使用 `decision`。`defer` 表示本轮不审批，
+  留给后续 `reconcile`；达到 `max_rounds` 仍有 interrupt 时保持 pending。
 
 ### 数据流
 
