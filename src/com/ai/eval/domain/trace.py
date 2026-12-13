@@ -8,6 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .hitl import HitlInfo
 from .status import SampleStatus
 
 # ---------------------------------------------------------------------------
@@ -491,6 +492,9 @@ class TargetResult(BaseModel):
     completion_tokens: int = 0
     total_tokens: int = 0
     cost_usd: float = 0.0
+    # Latest interaction (convenience) plus the full ordered HITL chain.
+    hitl: HitlInfo | None = None
+    hitl_chain: list[HitlInfo] = Field(default_factory=list)
 
     @property
     def succeeded(self) -> bool:

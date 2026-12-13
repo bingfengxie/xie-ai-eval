@@ -22,11 +22,22 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from typing import Any
 
-from ..domain import EvalSample, TargetResult, TargetTrace
+from ..domain import EvalSample, HitlInfo, TargetResult, TargetTrace
+from ..hitl import (
+    aggregate_hitl_state,
+    build_hitl_chain,
+    extract_interrupts,
+    hitl_from_driver,
+    hitl_verdict,
+    is_resume_trace,
+    latest_hitl,
+    span_attr,
+)
 from ..logging_setup import set_trace_id
 from .base import BaseTarget
 
@@ -133,6 +144,10 @@ class OtelTarget(BaseTarget):
             0.0, float(correlation_cfg.get("fallback_after_s", 5.0))
         )
         self._settle_s = max(0.0, float(correlation_cfg.get("settle_s", 0.0)))
+        hitl_cfg = correlation_cfg.get("hitl") or {}
+        self._hitl_expire_after_s = max(
+            0.0, float(hitl_cfg.get("expire_after_s", 86400.0))
+        )
         self._metadata_keys: list[str] = list(
             correlation_cfg.get("metadata_keys")
             or ["trace_id", "session_id", "thread_id", "request_id"]
@@ -273,6 +288,12 @@ class OtelTarget(BaseTarget):
             or agent_error is not None
             or runtime_info.get("_returncode") is not None
         )
+        driver_hitl = runtime_info.get("hitl")
+        driver_hitl_state = ""
+        if isinstance(driver_hitl, dict):
+            driver_hitl_state = (
+                str(driver_hitl.get("state") or "").strip().lower()
+            )
         explicit_trace_id = (
             runtime_info.get("trace_id")
             or sample.metadata.get("trace_id")
@@ -295,6 +316,9 @@ class OtelTarget(BaseTarget):
         )
         pending: dict[str, Any] | None = None
         pending_unacceptable_since: float | None = None
+        hitl_preview: HitlInfo | None = None
+        hitl_preview_trace: dict[str, Any] | None = None
+        hitl_exclude_trace_id: str | None = None
 
         while True:
             now = asyncio.get_running_loop().time()
@@ -306,6 +330,7 @@ class OtelTarget(BaseTarget):
                 sample,
                 claim=not settle_enabled,
                 since=trace_since,
+                exclude_trace_id=hitl_exclude_trace_id,
             )
             if trace is not None and settle_enabled:
                 trace_id = str(trace["trace_id"])
@@ -372,7 +397,134 @@ class OtelTarget(BaseTarget):
                             trace.get("status"),
                             quiet_s,
                         )
-            if trace is None and pending is not None and agent_finished:
+            if trace is not None:
+                trace_id = str(trace["trace_id"])
+                hitl_now = hitl_from_driver(runtime_info) or _single_hitl(trace)
+                verdict = hitl_verdict(trace)
+                if (
+                    hitl_preview is None
+                    and hitl_now is not None
+                    and not is_resume_trace(trace)
+                ):
+                    hitl_preview = hitl_now
+                    hitl_preview_trace = trace
+                    hitl_preview.preview_trace_id = trace_id
+                    hitl_preview.session_id = (
+                        hitl_preview.session_id
+                        or span_attr(trace, "langsmith.metadata.session_id")
+                    )
+                    hitl_preview.thread_id = (
+                        hitl_preview.thread_id
+                        or span_attr(trace, "langsmith.metadata.thread_id")
+                    )
+                    set_trace_id(trace_id)
+                    logger.info(
+                        "hitl preview detected run_id=%s sample_id=%s trace_id=%s "
+                        "tool_calls=%s driver_state=%s",
+                        self.run_id,
+                        sample.id,
+                        trace_id,
+                        [call.get("name") for call in hitl_preview.tool_calls],
+                        driver_hitl_state or "-",
+                    )
+                    if driver_hitl_state not in {"approved", "cancelled"}:
+                        # No human decision yet: HITL is a non-continuous
+                        # event, so record the preview and let reconcile
+                        # attach the later /resume trace.
+                        logger.info(
+                            "hitl sample left pending run_id=%s sample_id=%s "
+                            "trace_id=%s",
+                            self.run_id,
+                            sample.id,
+                            trace_id,
+                        )
+                        chain = await self._load_hitl_chain(
+                            sample,
+                            runtime_info,
+                            since=trace_since,
+                            fallback_hitl=hitl_preview,
+                        )
+                        return _result_from_trace(
+                            trace,
+                            sample,
+                            run_id=self.run_id,
+                            agent_name=self.name,
+                            hitl_chain=chain,
+                            status_override="hitl_pending",
+                        )
+                    hitl_exclude_trace_id = trace_id
+                    pending = None
+                    pending_unacceptable_since = None
+                    logger.info(
+                        "hitl waiting for resume trace run_id=%s sample_id=%s "
+                        "preview_trace_id=%s deadline_s=%.1f",
+                        self.run_id,
+                        sample.id,
+                        trace_id,
+                        deadline - now,
+                    )
+                    trace = None
+                elif hitl_preview is not None:
+                    # After the preview, any acceptable trace for the same
+                    # sample id is the continuation; act-agent names it
+                    # /resume, other agents may not.
+                    if (
+                        is_resume_trace(trace)
+                        or verdict is not None
+                        or trace.get("status") == "ok"
+                    ):
+                        cancelled = (
+                            str(verdict or "").strip().lower().startswith("cancel")
+                            or driver_hitl_state == "cancelled"
+                        )
+                        hitl_preview.state = (
+                            "cancelled" if cancelled else "approved"
+                        )
+                        hitl_preview.final_trace_id = trace_id
+                        hitl_preview.decided_at = time.time()
+                        if cancelled and not hitl_preview.reason:
+                            hitl_preview.reason = (
+                                span_attr(trace, "langsmith.metadata.hitl_reason")
+                                or "user rejected confirmation"
+                            )
+                        trace["_hitl"] = hitl_preview
+                        logger.info(
+                            "hitl final trace correlated run_id=%s sample_id=%s "
+                            "preview_trace_id=%s final_trace_id=%s state=%s",
+                            self.run_id,
+                            sample.id,
+                            hitl_preview.preview_trace_id,
+                            trace_id,
+                            hitl_preview.state,
+                        )
+                        break
+                    trace = None
+                else:
+                    if driver_hitl_state in {"approved", "cancelled"} or verdict:
+                        cancelled = (
+                            str(verdict or "").strip().lower().startswith("cancel")
+                            or driver_hitl_state == "cancelled"
+                        )
+                        hitl_meta = hitl_now or HitlInfo()
+                        hitl_meta.state = (
+                            "cancelled" if cancelled else "approved"
+                        )
+                        hitl_meta.final_trace_id = trace_id
+                        hitl_meta.decided_at = time.time()
+                        if cancelled:
+                            hitl_meta.reason = (
+                                span_attr(trace, "langsmith.metadata.hitl_reason")
+                                or "user rejected confirmation"
+                            )
+                        trace["_hitl"] = hitl_meta
+                    break
+
+            if (
+                trace is None
+                and hitl_preview is None
+                and pending is not None
+                and agent_finished
+            ):
                 # A trace matched but more exported spans changed it to an
                 # unacceptable status (e.g. HITL preview -> error).  If the
                 # agent has finished and no later successful trace shows up
@@ -409,6 +561,38 @@ class OtelTarget(BaseTarget):
 
         if trace is not None:
             set_trace_id(str(trace["trace_id"]))
+
+        if trace is None and hitl_preview is not None and hitl_preview_trace is not None:
+            if driver_hitl_state == "approved":
+                hitl_preview.state = "approved"
+            elif driver_hitl_state == "cancelled":
+                hitl_preview.state = "cancelled"
+            hitl_preview.reason = (
+                hitl_preview.reason or "resume trace not received"
+            )
+            logger.warning(
+                "hitl resume trace not received; keeping sample pending "
+                "run_id=%s sample_id=%s preview_trace_id=%s state=%s reason=%s",
+                self.run_id,
+                sample.id,
+                hitl_preview.preview_trace_id,
+                hitl_preview.state,
+                hitl_preview.reason,
+            )
+            chain = await self._load_hitl_chain(
+                sample,
+                runtime_info,
+                since=trace_since,
+                fallback_hitl=hitl_preview,
+            )
+            return _result_from_trace(
+                hitl_preview_trace,
+                sample,
+                run_id=self.run_id,
+                agent_name=self.name,
+                hitl_chain=chain,
+                status_override="hitl_pending",
+            )
 
         if trace is None:
             recent: list[dict[str, Any]] = []
@@ -531,65 +715,70 @@ class OtelTarget(BaseTarget):
                 trace=TargetTrace(),
             )
 
-        trace_model = TargetTrace.from_otel_spans(
-            str(trace["trace_id"]),
-            trace.get("spans") or [],
+        chain = await self._load_hitl_chain(
+            sample,
+            runtime_info,
+            since=trace_since,
+            fallback_hitl=trace.get("_hitl"),
+        )
+        return _result_from_trace(
+            trace,
+            sample,
             run_id=self.run_id,
-            sample_id=sample.id,
             agent_name=self.name,
+            hitl_chain=chain,
         )
-        logger.info(
-            "otlp trace correlated run_id=%s sample_id=%s trace_id=%s "
-            "service=%s spans=%d status=%s duration_ms=%.1f matched_by=%s",
-            self.run_id,
-            sample.id,
-            trace["trace_id"],
-            trace.get("service_name") or "-",
-            trace.get("span_count") or 0,
-            trace.get("status"),
-            float(trace.get("duration_ms") or 0.0),
-            trace.get("_matched_by") or "-",
-        )
-        trace_model.metadata.update(
-            {
-                "service_name": trace.get("service_name"),
-                "received_at": trace.get("received_at"),
-                "span_count": trace.get("span_count"),
-            }
-        )
-        prompt_tokens = sum(step.prompt_tokens for step in trace_model.steps)
-        completion_tokens = sum(step.completion_tokens for step in trace_model.steps)
-        status = "error" if trace.get("status") == "error" else "success"
-        error: str | None = None
-        if status == "error":
-            error = (
-                f"OTLP trace {trace['trace_id']} reported status=error "
-                f"(root={trace.get('root_span_name')!r}, "
-                f"spans={trace.get('span_count')}, matched_by="
-                f"{trace.get('_matched_by') or '-'})"
+
+    async def _load_hitl_chain(
+        self,
+        sample: EvalSample,
+        runtime_info: dict[str, Any],
+        *,
+        since: float | None,
+        fallback_hitl: HitlInfo | None = None,
+    ) -> list[HitlInfo]:
+        fallback: dict[str, str] = {}
+        for key in ("session_id", "thread_id"):
+            value = runtime_info.get(key) or (
+                getattr(fallback_hitl, key, None)
+                if fallback_hitl is not None
+                else None
             )
-            logger.warning(
-                "correlated trace reports error run_id=%s sample_id=%s "
-                "trace_id=%s root=%s spans=%s matched_by=%s",
+            if value:
+                fallback[key] = str(value)
+                fallback[f"langsmith.metadata.{key}"] = str(value)
+        try:
+            traces = await asyncio.to_thread(
+                self.store.list_otel_traces_for_sample,
+                sample.id,
+                sample_attr=self._sample_id_attribute,
+                fallback=fallback or None,
+                service_name=self.service_name or None,
+                run_id=self.run_id,
+                since=since,
+            )
+        except Exception:  # noqa: BLE001 - chain metadata must not break eval
+            logger.exception(
+                "failed to load HITL trace chain run_id=%s sample_id=%s",
                 self.run_id,
                 sample.id,
-                trace["trace_id"],
-                trace.get("root_span_name") or "-",
-                trace.get("span_count"),
-                trace.get("_matched_by") or "-",
             )
-        return TargetResult(
-            sample_id=sample.id,
-            output=trace_model.final_answer or "",
-            trace=trace_model,
-            status=status,
-            error=error,
-            latency_ms=float(trace.get("duration_ms") or 0.0),
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            total_tokens=prompt_tokens + completion_tokens,
-            cost_usd=trace_model.total_cost(),
-        )
+            traces = []
+        chain = build_hitl_chain(traces)
+        if not chain and fallback_hitl is not None:
+            chain = [fallback_hitl]
+        if chain:
+            logger.info(
+                "hitl chain reconstructed run_id=%s sample_id=%s interactions=%d "
+                "previews=%s",
+                self.run_id,
+                sample.id,
+                len(chain),
+                ",".join(
+                    str(item.preview_trace_id or "-") for item in chain
+                ),
+            )
+        return chain
 
     def _primary_candidates(self, sample: EvalSample) -> dict[str, str]:
         value = str(sample.id).strip()
@@ -624,6 +813,7 @@ class OtelTarget(BaseTarget):
         *,
         claim: bool = True,
         since: float | None = None,
+        exclude_trace_id: str | None = None,
     ) -> dict[str, Any] | None:
         store = self.store
         if explicit_trace_id:
@@ -657,7 +847,9 @@ class OtelTarget(BaseTarget):
             # but is not acceptable yet (e.g. the HITL preview trace is marked
             # error), keep waiting for the later /resume trace instead of
             # falling back and risking a stale session match.
-            primary_trace = await self._find_trace(primary_candidates, since=since)
+            primary_trace = await self._find_trace(
+                primary_candidates, since=since, exclude_trace_id=exclude_trace_id
+            )
             if primary_trace is not None:
                 if not self._acceptable(primary_trace):
                     return None
@@ -673,7 +865,9 @@ class OtelTarget(BaseTarget):
             elapsed = asyncio.get_running_loop().time() - started_at
             if elapsed >= self._fallback_after_s:
                 fallback_trace = await self._find_trace(
-                    fallback_candidates, since=since
+                    fallback_candidates,
+                    since=since,
+                    exclude_trace_id=exclude_trace_id,
                 )
                 if fallback_trace is not None and self._acceptable(fallback_trace):
                     if not claim:
@@ -702,6 +896,7 @@ class OtelTarget(BaseTarget):
         candidates: dict[str, str],
         *,
         since: float | None = None,
+        exclude_trace_id: str | None = None,
     ) -> dict[str, Any] | None:
         if not candidates:
             return None
@@ -710,8 +905,8 @@ class OtelTarget(BaseTarget):
             candidates,
             service_name=self.service_name or None,
             run_id=self.run_id,
-            status="ok" if self._wait_for_status == "ok" else None,
             since=since,
+            exclude_trace_id=exclude_trace_id,
         )
 
     async def _claim_if_free(
@@ -730,9 +925,12 @@ class OtelTarget(BaseTarget):
     def _acceptable(self, trace: dict[str, Any] | None) -> bool:
         if trace is None:
             return False
-        return not (
-            self._wait_for_status == "ok" and trace.get("status") != "ok"
-        )
+        if self._wait_for_status == "ok" and trace.get("status") != "ok":
+            # A HITL preview trace is exported with status=error because
+            # LangGraph raises during interrupt(); it is a valid pause, not a
+            # failure, so accept it as a correlation candidate.
+            return bool(extract_interrupts(trace)) or hitl_verdict(trace) is not None
+        return True
 
     async def _ensure_receiver(self) -> None:
         if self._receiver_checked or self._receiver is not None:
@@ -897,3 +1095,108 @@ def _parse_stdout_json(stdout: bytes) -> dict[str, Any]:
         if isinstance(data, dict):
             return data
     return {}
+
+
+# ---------------------------------------------------------------------------
+# HITL helpers (shared with the reconcile command)
+# ---------------------------------------------------------------------------
+
+
+def _single_hitl(trace: dict[str, Any]) -> HitlInfo | None:
+    chain = build_hitl_chain([trace])
+    return chain[0] if chain else None
+
+
+def result_from_trace(
+    trace: dict[str, Any],
+    sample: EvalSample,
+    *,
+    run_id: str = "",
+    agent_name: str = "",
+    hitl: HitlInfo | None = None,
+    hitl_chain: list[HitlInfo] | None = None,
+    status_override: str | None = None,
+) -> TargetResult:
+    """Build a ``TargetResult`` from a stored OTLP trace.
+
+    Shared by the collector target and the reconcile command.
+    """
+
+    trace_model = TargetTrace.from_otel_spans(
+        str(trace["trace_id"]),
+        trace.get("spans") or [],
+        run_id=run_id,
+        sample_id=sample.id,
+        agent_name=agent_name,
+    )
+    logger.info(
+        "otlp trace correlated run_id=%s sample_id=%s trace_id=%s "
+        "service=%s spans=%d status=%s duration_ms=%.1f matched_by=%s",
+        run_id,
+        sample.id,
+        trace["trace_id"],
+        trace.get("service_name") or "-",
+        trace.get("span_count") or 0,
+        trace.get("status"),
+        float(trace.get("duration_ms") or 0.0),
+        trace.get("_matched_by") or "-",
+    )
+    trace_model.metadata.update(
+        {
+            "service_name": trace.get("service_name"),
+            "received_at": trace.get("received_at"),
+            "span_count": trace.get("span_count"),
+        }
+    )
+    prompt_tokens = sum(step.prompt_tokens for step in trace_model.steps)
+    completion_tokens = sum(step.completion_tokens for step in trace_model.steps)
+    chain = list(hitl_chain or [])
+    if not chain and hitl is not None:
+        chain = [hitl]
+    latest = latest_hitl(chain)
+    aggregate = aggregate_hitl_state(chain)
+    status = status_override or (
+        "error" if trace.get("status") == "error" else "success"
+    )
+    error: str | None = None
+    if aggregate is not None and status_override is None:
+        if aggregate == "cancelled":
+            status = "hitl_cancelled"
+        elif aggregate == "expired":
+            status = "hitl_expired"
+        elif aggregate == "awaiting_confirmation":
+            status = "hitl_pending"
+    if status == "error":
+        error = (
+            f"OTLP trace {trace['trace_id']} reported status=error "
+            f"(root={trace.get('root_span_name')!r}, "
+            f"spans={trace.get('span_count')}, matched_by="
+            f"{trace.get('_matched_by') or '-'})"
+        )
+        logger.warning(
+            "correlated trace reports error run_id=%s sample_id=%s "
+            "trace_id=%s root=%s spans=%s matched_by=%s",
+            run_id,
+            sample.id,
+            trace["trace_id"],
+            trace.get("root_span_name") or "-",
+            trace.get("span_count"),
+            trace.get("_matched_by") or "-",
+        )
+    return TargetResult(
+        sample_id=sample.id,
+        output=trace_model.final_answer or "",
+        trace=trace_model,
+        status=status,  # type: ignore[arg-type]
+        error=error,
+        latency_ms=float(trace.get("duration_ms") or 0.0),
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_tokens=prompt_tokens + completion_tokens,
+        cost_usd=trace_model.total_cost(),
+        hitl=latest,
+        hitl_chain=chain,
+    )
+
+
+_result_from_trace = result_from_trace

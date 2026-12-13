@@ -37,6 +37,11 @@ target:
       metadata_keys: [trace_id, session_id, thread_id, request_id]
       wait_for_status: ok
       allow_claim_fallback: false
+      # HITL: an unresolved preview becomes hitl_pending and `xie-eval reconcile`
+      # attaches the /resume trace later.  There is deliberately no fixed
+      # in-run approval wait.
+      hitl:
+        expire_after_s: 86400
     # Real act-agent must emit native OTLP/HTTP:
     #   ACT_AGENT_OTEL_ENABLED=true
     #   ACT_AGENT_OTEL_ENDPOINT=http://127.0.0.1:4318/v1/traces

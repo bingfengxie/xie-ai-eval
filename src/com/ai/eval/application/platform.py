@@ -10,7 +10,7 @@ from typing import Any
 
 from ..config import TaskConfig, redact_config
 from ..datasets import dataset_fingerprint, load_dataset
-from ..domain import RunRecord, SampleResult
+from ..domain import HitlInfo, RunRecord, SampleResult
 from ..errors import EvalError
 from ..evaluators import create_evaluators
 from ..execution import (
@@ -18,8 +18,14 @@ from ..execution import (
     PriorityScheduler,
     ProgressCallback,
     ScheduledJob,
+    evaluate_metrics,
 )
-from ..logging_setup import reset_run_id, set_run_id
+from ..logging_setup import (
+    reset_run_id,
+    reset_trace_id,
+    set_run_id,
+    set_trace_id,
+)
 from ..reporting import (
     build_summary,
     derive_run_status,
@@ -37,8 +43,16 @@ from ..reporting import (
 from ..reporting import (
     export_badcases as build_badcases,
 )
+from ..hitl import (
+    aggregate_hitl_state,
+    build_hitl_chain,
+    hitl_verdict,
+    is_resume_trace,
+    latest_hitl,
+)
 from ..storage import PostgresStore, RunStore, resolve_dsn
 from ..targets import build_target
+from ..targets.otel_target import result_from_trace
 from .notifications import WebhookSender, default_webhook_sender, notify_webhook
 from .outcome import RunOutcome
 from .run_ids import generate_run_id
@@ -368,3 +382,349 @@ class EvalPlatform:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
         return str(path.resolve())
+
+    # ------------------------------------------------------------------
+    # HITL reconciliation
+    # ------------------------------------------------------------------
+
+    async def reconcile_run(
+        self,
+        run_id: str,
+        *,
+        watch: bool = False,
+        interval_s: float = 10.0,
+        write_reports: bool = True,
+    ) -> dict[str, Any]:
+        """Attach later ``/resume`` traces to pending HITL samples.
+
+        ``watch=True`` polls until no pending samples remain (or the caller
+        interrupts).  Delayed approvals need a long-running
+        ``xie-eval otlp-server`` so the resume trace is persisted.
+        """
+
+        while True:
+            outcome = await self._reconcile_once(
+                run_id, write_reports=write_reports
+            )
+            if not watch or outcome["pending"] == 0:
+                return outcome
+            await asyncio.sleep(max(1.0, interval_s))
+
+    async def _reconcile_once(
+        self, run_id: str, *, write_reports: bool
+    ) -> dict[str, Any]:
+        run = await asyncio.to_thread(self.store.get_run, run_id)
+        if run is None:
+            raise EvalError(f"run not found: {run_id}")
+        token = set_run_id(run.id)
+        try:
+            config = _task_config_from_run(run)
+            otel = config.target.otel
+            if otel is None:
+                raise EvalError(
+                    f"run {run.id} does not use an otel target; HITL reconcile "
+                    "only applies to collector targets"
+                )
+            correlation = otel.correlation
+            sample_attr = (
+                correlation.sample_id_attribute
+                if correlation is not None
+                else "xie_eval.sample_id"
+            )
+            expire_after_s = (
+                correlation.hitl.expire_after_s
+                if correlation is not None
+                else 86400.0
+            )
+            evaluators = create_evaluators(config.evaluators)
+            results = await asyncio.to_thread(
+                self.store.get_sample_results, run.id
+            )
+            reconciled = expired = 0
+            changed = False
+
+            for index, result in enumerate(results):
+                target = result.target
+                if not target.hitl and not target.hitl_chain:
+                    continue
+                chain = await self._load_hitl_chain(
+                    run, result, sample_attr, otel.service_name or None
+                )
+                if chain and target.hitl_chain != chain:
+                    target.hitl_chain = chain
+                    target.hitl = latest_hitl(chain)
+                    changed = True
+                hitl = target.hitl
+                if target.status == "hitl_expired":
+                    continue
+                if target.status != "hitl_pending":
+                    # Approved/cancelled results are not re-evaluated, but the
+                    # chain above backfills preview_trace_id for them.
+                    continue
+                if hitl is None:
+                    continue
+                trace = await self._find_resume_trace(
+                    run, result, sample_attr, otel.service_name or None
+                )
+                if trace is not None:
+                    trace_id = str(trace["trace_id"])
+                    trace_token = set_trace_id(trace_id)
+                    try:
+                        await asyncio.to_thread(
+                            self.store.claim_otel_trace,
+                            trace_id,
+                            run_id=run.id,
+                            sample_id=result.sample.id,
+                        )
+                        chain = chain or await self._load_hitl_chain(
+                            run, result, sample_attr, otel.service_name or None
+                        )
+                        if not chain:
+                            chain = [hitl]
+                        verdict = hitl_verdict(trace)
+                        cancelled = str(verdict or "").lower().startswith(
+                            "cancel"
+                        )
+                        last = chain[-1]
+                        if last.state == "awaiting_confirmation":
+                            last.final_trace_id = trace_id
+                            last.state = (
+                                "cancelled" if cancelled else "approved"
+                            )
+                            last.decided_at = time.time()
+                            if cancelled and not last.reason:
+                                last.reason = "user rejected confirmation"
+                        new_target = result_from_trace(
+                            trace,
+                            result.sample,
+                            run_id=run.id,
+                            agent_name=run.target_name,
+                            hitl_chain=chain,
+                        )
+                        metrics = await evaluate_metrics(
+                            result.sample, new_target, evaluators
+                        )
+                        required = [
+                            metric
+                            for metric, evaluator in zip(metrics, evaluators)
+                            if evaluator.required
+                        ]
+                        passed = all(metric.passed for metric in required)
+                        results[index] = SampleResult(
+                            sample=result.sample,
+                            target=new_target,
+                            metrics=metrics,
+                            passed=passed,
+                        )
+                        reconciled += 1
+                        changed = True
+                        logger.info(
+                            "hitl reconciled run_id=%s sample_id=%s "
+                            "interactions=%d state=%s final_trace_id=%s "
+                            "passed=%s",
+                            run.id,
+                            result.sample.id,
+                            len(chain),
+                            aggregate_hitl_state(chain),
+                            trace_id,
+                            passed,
+                        )
+                    finally:
+                        reset_trace_id(trace_token)
+                else:
+                    received_at = hitl.received_at or run.started_at
+                    if (
+                        expire_after_s > 0
+                        and time.time() - received_at >= expire_after_s
+                    ):
+                        if chain:
+                            chain[-1].state = "expired"
+                            chain[-1].reason = (
+                                "no resume trace within "
+                                f"{expire_after_s:.0f}s"
+                            )
+                            target.hitl_chain = chain
+                            target.hitl = latest_hitl(chain)
+                        else:
+                            target.hitl = hitl.model_copy(
+                                update={
+                                    "state": "expired",
+                                    "reason": (
+                                        "no resume trace within "
+                                        f"{expire_after_s:.0f}s"
+                                    ),
+                                }
+                            )
+                        new_target = target.model_copy(
+                            deep=True,
+                            update={
+                                "status": "hitl_expired",
+                                "hitl": target.hitl,
+                                "hitl_chain": target.hitl_chain,
+                            },
+                        )
+                        results[index] = SampleResult(
+                            sample=result.sample,
+                            target=new_target,
+                            metrics=[],
+                            passed=False,
+                        )
+                        expired += 1
+                        changed = True
+
+            pending = sum(
+                1
+                for result in results
+                if result.target.status == "hitl_pending"
+            )
+            if changed:
+                finished_at = time.time()
+                summary = build_summary(
+                    results,
+                    metric_metas_from_config(config.evaluators),
+                    thresholds=config.alerting.thresholds,
+                    started_at=(
+                        run.summary.started_at
+                        if run.summary is not None
+                        else run.started_at
+                    ),
+                    finished_at=finished_at,
+                )
+                run.summary = summary
+                run.finished_at = finished_at
+                run.status = derive_run_status(summary)
+                await asyncio.to_thread(self.store.save_run, run, results)
+                if write_reports:
+                    output_dir = Path(
+                        run.config.get("output_dir") or config.output_dir
+                    )
+                    await asyncio.to_thread(
+                        write_run_artifacts, run, results, output_dir
+                    )
+            logger.info(
+                "hitl reconcile finished run_id=%s reconciled=%d expired=%d "
+                "pending=%d status=%s",
+                run.id,
+                reconciled,
+                expired,
+                pending,
+                run.status,
+            )
+            return {
+                "run_id": run.id,
+                "reconciled": reconciled,
+                "expired": expired,
+                "pending": pending,
+                "status": run.status,
+            }
+        finally:
+            reset_run_id(token)
+
+    async def _find_resume_trace(
+        self,
+        run: RunRecord,
+        result: SampleResult,
+        sample_attr: str,
+        service_name: str | None,
+    ) -> dict[str, Any] | None:
+        hitl = result.target.hitl
+        since = (hitl.received_at if hitl is not None else None) or run.started_at
+        candidates = {sample_attr: result.sample.id}
+        # A resume triggered by a real user (not the eval driver) usually has
+        # no X-Xie-Eval-Sample-Id header.  Fall back to the session/thread ids
+        # captured from the HITL preview, or from the sample metadata.
+        for key in ("session_id", "thread_id", "request_id"):
+            value = getattr(hitl, key, None) if hitl is not None else None
+            if value:
+                candidates[key] = str(value)
+                candidates[f"langsmith.metadata.{key}"] = str(value)
+            metadata_value = result.sample.metadata.get(key)
+            if metadata_value:
+                candidates[key] = str(metadata_value)
+                candidates[f"langsmith.metadata.{key}"] = str(metadata_value)
+        exclude = hitl.preview_trace_id if hitl is not None else None
+        trace = await asyncio.to_thread(
+            self.store.find_otel_trace,
+            candidates,
+            service_name=service_name,
+            run_id=run.id,
+            since=since,
+            root_span_name_like="%resume%",
+            exclude_trace_id=exclude,
+        )
+        if trace is not None:
+            return trace
+        # Agents whose resume root is not literally named /resume: accept a
+        # later trace that carries a HITL verdict or is otherwise successful.
+        trace = await asyncio.to_thread(
+            self.store.find_otel_trace,
+            candidates,
+            service_name=service_name,
+            run_id=run.id,
+            since=since,
+            exclude_trace_id=exclude,
+        )
+        if trace is not None and (
+            is_resume_trace(trace)
+            or hitl_verdict(trace) is not None
+            or trace.get("status") == "ok"
+        ):
+            return trace
+        return None
+
+    async def _load_hitl_chain(
+        self,
+        run: RunRecord,
+        result: SampleResult,
+        sample_attr: str,
+        service_name: str | None,
+    ) -> list[HitlInfo]:
+        existing = list(result.target.hitl_chain or [])
+        if not existing and result.target.hitl is not None:
+            existing = [result.target.hitl]
+        fallback: dict[str, str] = {}
+        for key in ("session_id", "thread_id"):
+            value = None
+            for interaction in existing:
+                value = getattr(interaction, key, None) or value
+            value = value or result.sample.metadata.get(key)
+            if value:
+                fallback[key] = str(value)
+                fallback[f"langsmith.metadata.{key}"] = str(value)
+        since = min(
+            (interaction.received_at for interaction in existing),
+            default=run.started_at,
+        )
+        try:
+            traces = await asyncio.to_thread(
+                self.store.list_otel_traces_for_sample,
+                result.sample.id,
+                sample_attr=sample_attr,
+                fallback=fallback or None,
+                service_name=service_name,
+                run_id=run.id,
+                since=since,
+            )
+        except Exception:  # noqa: BLE001 - chain repair is best effort
+            logger.exception(
+                "failed to load HITL trace chain run_id=%s sample_id=%s",
+                run.id,
+                result.sample.id,
+            )
+            traces = []
+        chain = build_hitl_chain(traces)
+        return chain or existing
+
+
+def _task_config_from_run(run: RunRecord) -> TaskConfig:
+    payload = {
+        key: value
+        for key, value in run.config.items()
+        if not str(key).startswith("_")
+    }
+    try:
+        return TaskConfig.model_validate(payload)
+    except Exception as exc:
+        raise EvalError(
+            f"stored config for run {run.id} cannot be reloaded: {exc}"
+        ) from exc

@@ -27,6 +27,7 @@ from psycopg.rows import dict_row
 
 from ..domain import (
     EvalSample,
+    HitlInfo,
     MetricResult,
     RunRecord,
     RunSummary,
@@ -34,6 +35,7 @@ from ..domain import (
     TargetResult,
 )
 from ..errors import StoreError
+from ..hitl import aggregate_hitl_state
 from .schema import SCHEMA
 
 logger = logging.getLogger(__name__)
@@ -184,12 +186,17 @@ class PostgresStore:
 
                 for position, sample_result in enumerate(sample_list):
                     target = sample_result.target
+                    chain = list(target.hitl_chain or [])
+                    if not chain and target.hitl is not None:
+                        chain = [target.hitl]
                     self._conn.execute(
                         """
                         INSERT INTO samples
                             (run_id, sample_id, position, status, passed, sample_json,
-                             target_json, latency_ms, tokens, cost_usd, error)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                             target_json, latency_ms, tokens, cost_usd, error,
+                             hitl_state, hitl_json, preview_trace_id, final_trace_id)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                                %s, %s, %s, %s)
                         """,
                         (
                             run.id,
@@ -203,8 +210,63 @@ class PostgresStore:
                             target.total_tokens,
                             target.cost_usd,
                             target.error,
+                            aggregate_hitl_state(chain),
+                            (
+                                json.dumps(
+                                    [
+                                        interaction.model_dump(mode="json")
+                                        for interaction in chain
+                                    ],
+                                    ensure_ascii=False,
+                                )
+                                if chain
+                                else None
+                            ),
+                            chain[0].preview_trace_id if chain else None,
+                            (
+                                chain[-1].final_trace_id
+                                if chain
+                                else None
+                            ),
                         ),
                     )
+                    for interaction in chain:
+                        self._conn.execute(
+                            """
+                            INSERT INTO sample_hitl
+                                (run_id, sample_id, seq, state, action,
+                                 tool_calls_json, confirm_prompt,
+                                 previous_trace_id, preview_trace_id,
+                                 final_trace_id, interrupt_ids_json,
+                                 requested_at, decided_at, reason, inferred)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                                    %s, %s, %s, %s)
+                            """,
+                            (
+                                run.id,
+                                sample_result.sample.id,
+                                interaction.seq,
+                                interaction.state,
+                                interaction.action,
+                                json.dumps(
+                                    interaction.tool_calls,
+                                    ensure_ascii=False,
+                                    default=str,
+                                ),
+                                interaction.confirm_prompt,
+                                interaction.previous_trace_id,
+                                interaction.preview_trace_id,
+                                interaction.final_trace_id,
+                                json.dumps(
+                                    interaction.interrupt_ids,
+                                    ensure_ascii=False,
+                                ),
+                                interaction.received_at,
+                                interaction.decided_at,
+                                interaction.reason,
+                                interaction.inferred,
+                            ),
+                        )
                     for metric_position, metric in enumerate(sample_result.metrics):
                         self._conn.execute(
                             """
@@ -265,6 +327,11 @@ class PostgresStore:
                     "ORDER BY sample_id, position",
                     (run_id,),
                 ).fetchall()
+                hitl_rows = self._conn.execute(
+                    "SELECT * FROM sample_hitl WHERE run_id = %s "
+                    "ORDER BY sample_id, seq",
+                    (run_id,),
+                ).fetchall()
         except psycopg.Error as exc:
             raise StoreError(f"failed to load samples for {run_id}: {exc}") from exc
 
@@ -281,12 +348,39 @@ class PostgresStore:
                 )
             )
 
+        hitl_by_sample: dict[str, list[HitlInfo]] = {}
+        for row in hitl_rows:
+            hitl_by_sample.setdefault(row["sample_id"], []).append(
+                HitlInfo(
+                    seq=row["seq"],
+                    state=row["state"],
+                    action=row["action"],
+                    tool_calls=json.loads(row["tool_calls_json"] or "[]"),
+                    confirm_prompt=row["confirm_prompt"],
+                    previous_trace_id=row["previous_trace_id"],
+                    preview_trace_id=row["preview_trace_id"],
+                    final_trace_id=row["final_trace_id"],
+                    interrupt_ids=json.loads(
+                        row["interrupt_ids_json"] or "[]"
+                    ),
+                    received_at=row["requested_at"],
+                    decided_at=row["decided_at"],
+                    reason=row["reason"],
+                    inferred=bool(row["inferred"]),
+                )
+            )
+
         results: list[SampleResult] = []
         for row in rows:
+            target = TargetResult.model_validate_json(row["target_json"])
+            chain = hitl_by_sample.get(row["sample_id"])
+            if chain:
+                target.hitl_chain = chain
+                target.hitl = chain[-1]
             results.append(
                 SampleResult(
                     sample=EvalSample.model_validate_json(row["sample_json"]),
-                    target=TargetResult.model_validate_json(row["target_json"]),
+                    target=target,
                     metrics=metrics_by_sample.get(row["sample_id"], []),
                     passed=bool(row["passed"]),
                 )
@@ -548,6 +642,59 @@ class PostgresStore:
             for row in rows
         ]
 
+    def list_otel_traces_for_sample(
+        self,
+        sample_id: str,
+        *,
+        sample_attr: str = "xie_eval.sample_id",
+        fallback: dict[str, str] | None = None,
+        service_name: str | None = None,
+        run_id: str | None = None,
+        since: float | None = None,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        """Return every trace belonging to one sample's business flow.
+
+        Matches the primary sample attribute plus optional session/thread
+        fallbacks (a real user's ``/resume`` has no sample-id header).
+        """
+
+        clauses = ["(t.claimed_by_run IS NULL OR t.claimed_by_run = %s)"]
+        params: list[Any] = [run_id or ""]
+        if service_name:
+            clauses.append("t.service_name = %s")
+            params.append(service_name)
+        if since is not None:
+            clauses.append("t.received_at >= %s")
+            params.append(float(since))
+        matches = ["(s.attributes_json::jsonb ->> %s) = %s"]
+        params.extend([sample_attr, sample_id])
+        for key, value in (fallback or {}).items():
+            matches.append("(s.attributes_json::jsonb ->> %s) = %s")
+            params.extend([str(key), str(value)])
+        clauses.append("(" + " OR ".join(matches) + ")")
+        sql = (
+            "SELECT t.trace_id FROM otel_traces t "
+            "JOIN otel_spans s ON s.trace_id = t.trace_id WHERE "
+            + " AND ".join(clauses)
+            + " GROUP BY t.trace_id, t.start_time_unix_nano "
+            "ORDER BY t.start_time_unix_nano ASC LIMIT %s"
+        )
+        params.append(max(1, limit))
+        try:
+            with self._lock:
+                rows = self._conn.execute(sql, params).fetchall()
+        except psycopg.Error as exc:
+            raise StoreError(
+                f"failed to list OTLP traces for sample {sample_id}: {exc}"
+            ) from exc
+        traces: list[dict[str, Any]] = []
+        for row in rows:
+            trace = self.get_otel_trace(row["trace_id"])
+            if trace is not None:
+                traces.append(trace)
+        return traces
+
     def find_otel_trace(
         self,
         candidates: dict[str, str],
@@ -557,6 +704,8 @@ class PostgresStore:
         sample_id: str | None = None,
         status: str | None = None,
         since: float | None = None,
+        root_span_name_like: str | None = None,
+        exclude_trace_id: str | None = None,
         scan_limit: int = 2000,
     ) -> dict[str, Any] | None:
         if not candidates:
@@ -572,6 +721,12 @@ class PostgresStore:
         if since is not None:
             clauses.append("t.received_at >= %s")
             params.append(float(since))
+        if root_span_name_like:
+            clauses.append("t.root_span_name LIKE %s")
+            params.append(root_span_name_like)
+        if exclude_trace_id:
+            clauses.append("t.trace_id <> %s")
+            params.append(exclude_trace_id)
         where = " AND ".join(clauses)
         try:
             with self._lock:

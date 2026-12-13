@@ -66,6 +66,17 @@ class OtelReceiverConfig(_StrictModel):
     max_body_bytes: int = Field(default=32 * 1024 * 1024, ge=1024)
 
 
+class HitlConfig(_StrictModel):
+    """HITL lifecycle settings.
+
+    HITL decisions are non-continuous events: an unresolved preview is recorded
+    as ``hitl_pending`` and later attached to a ``/resume`` trace by
+    ``xie-eval reconcile``.  A fixed in-run wait is deliberately not supported.
+    """
+
+    expire_after_s: float = Field(default=86400.0, ge=0)
+
+
 class OtelCorrelationConfig(_StrictModel):
     """How incoming traces are matched to evaluation samples.
 
@@ -101,6 +112,7 @@ class OtelCorrelationConfig(_StrictModel):
     # trace can look successful until the later turn is exported.  Keep 0 to
     # claim the first acceptable trace immediately.
     settle_s: float = Field(default=0.0, ge=0)
+    hitl: HitlConfig = Field(default_factory=HitlConfig)
     # Deprecated: retained only so older configs still load.  The priority
     # fields above are authoritative.
     match_attributes: list[str] = Field(default_factory=list)

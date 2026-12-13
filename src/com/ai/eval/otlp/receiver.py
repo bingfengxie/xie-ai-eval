@@ -15,6 +15,7 @@ import gzip
 import hmac
 import json
 import logging
+import socketserver
 import threading
 import time
 from http import HTTPStatus
@@ -38,6 +39,15 @@ class _OtlpHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
     allow_reuse_address = True
+
+    def server_bind(self) -> None:
+        # HTTPServer.server_bind() calls socket.getfqdn(0.0.0.0), which can
+        # block for many seconds when DNS/reverse lookup is unavailable.
+        # Keep the literal bind host instead.
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
 
 
 class OtlpReceiver:

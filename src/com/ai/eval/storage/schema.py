@@ -29,8 +29,39 @@ CREATE TABLE IF NOT EXISTS samples (
     tokens INTEGER NOT NULL,
     cost_usd DOUBLE PRECISION NOT NULL,
     error TEXT,
+    hitl_state TEXT,
+    hitl_json TEXT,
+    preview_trace_id TEXT,
+    final_trace_id TEXT,
     PRIMARY KEY (run_id, sample_id),
     FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+
+-- Existing databases: add HITL columns in place.
+ALTER TABLE samples ADD COLUMN IF NOT EXISTS hitl_state TEXT;
+ALTER TABLE samples ADD COLUMN IF NOT EXISTS hitl_json TEXT;
+ALTER TABLE samples ADD COLUMN IF NOT EXISTS preview_trace_id TEXT;
+ALTER TABLE samples ADD COLUMN IF NOT EXISTS final_trace_id TEXT;
+
+CREATE TABLE IF NOT EXISTS sample_hitl (
+    run_id TEXT NOT NULL,
+    sample_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    action TEXT,
+    tool_calls_json TEXT NOT NULL DEFAULT '[]',
+    confirm_prompt TEXT,
+    previous_trace_id TEXT,
+    preview_trace_id TEXT,
+    final_trace_id TEXT,
+    interrupt_ids_json TEXT NOT NULL DEFAULT '[]',
+    requested_at DOUBLE PRECISION NOT NULL,
+    decided_at DOUBLE PRECISION,
+    reason TEXT,
+    inferred BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (run_id, sample_id, seq),
+    FOREIGN KEY (run_id, sample_id) REFERENCES samples(run_id, sample_id)
+        ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS sample_metrics (
@@ -85,6 +116,9 @@ CREATE TABLE IF NOT EXISTS otel_spans (
 CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_metrics_metric ON sample_metrics(run_id, metric);
 CREATE INDEX IF NOT EXISTS idx_samples_passed ON samples(run_id, passed);
+CREATE INDEX IF NOT EXISTS idx_samples_hitl_state ON samples(hitl_state);
+CREATE INDEX IF NOT EXISTS idx_sample_hitl_preview ON sample_hitl(preview_trace_id);
+CREATE INDEX IF NOT EXISTS idx_sample_hitl_state ON sample_hitl(state);
 CREATE INDEX IF NOT EXISTS idx_otel_traces_received ON otel_traces(received_at DESC);
 CREATE INDEX IF NOT EXISTS idx_otel_traces_service ON otel_traces(service_name);
 CREATE INDEX IF NOT EXISTS idx_otel_spans_trace ON otel_spans(trace_id);

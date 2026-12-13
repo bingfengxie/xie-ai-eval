@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from typing import Any
 
 import httpx
@@ -58,10 +59,11 @@ def _turn(
     *,
     message: str | None = None,
     resume: str | None = None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None]:
     body = {"message": message} if message is not None else {"answer": resume}
     start: dict[str, Any] = {}
     done: dict[str, Any] = {}
+    interrupt: dict[str, Any] | None = None
     with client.stream("POST", url, headers=headers, json=body) as response:
         response.raise_for_status()
         for event, data in _iter_sse(response):
@@ -69,9 +71,18 @@ def _turn(
                 start = data
             elif event == "done":
                 done = data
+            elif event == "interrupt":
+                interrupt = data
             elif event == "error":
                 raise RuntimeError(data.get("message") or "act-agent returned an error")
-    return start, done
+    return start, done, interrupt
+
+
+def _interrupt_payload(data: dict[str, Any] | None) -> dict[str, Any] | None:
+    """SSE interrupt frames are serialized as {"payload": <interrupt>}."""
+    if isinstance(data, dict) and isinstance(data.get("payload"), dict):
+        return data["payload"]
+    return data
 
 
 def main() -> int:
@@ -91,6 +102,28 @@ def main() -> int:
     confirmation = str(
         metadata.get("confirmation") or "确认创建"
     ).strip().replace("{{run_id}}", run_id)
+    hitl_meta = metadata.get("hitl") if isinstance(metadata.get("hitl"), dict) else {}
+    hitl_decision = str(hitl_meta.get("decision") or "confirm").strip().lower()
+    raw_decisions = hitl_meta.get("decisions")
+    decisions = (
+        [str(item).strip().lower() for item in raw_decisions]
+        if isinstance(raw_decisions, list) and raw_decisions
+        else [hitl_decision]
+    )
+    raw_confirmations = hitl_meta.get("confirmations")
+    confirmations = (
+        [str(item).strip() for item in raw_confirmations]
+        if isinstance(raw_confirmations, list) and raw_confirmations
+        else [confirmation]
+    )
+    try:
+        hitl_delay_s = max(0.0, float(hitl_meta.get("delay_s") or 0.0))
+    except (TypeError, ValueError):
+        hitl_delay_s = 0.0
+    try:
+        max_rounds = max(1, int(hitl_meta.get("max_rounds") or 5))
+    except (TypeError, ValueError):
+        max_rounds = 5
 
     if not message:
         print("XIE_EVAL_SAMPLE_INPUT is empty", file=sys.stderr)
@@ -112,33 +145,83 @@ def main() -> int:
         session_response.raise_for_status()
         session_id = session_response.json()["id"]
 
-        start, done = _turn(
+        start, done, interrupt = _turn(
             client,
             f"{base_url}/v1/sessions/{session_id}/messages",
             auth,
             message=message,
         )
         thread_id = start.get("thread_id", "")
+        hitl: dict[str, Any] | None = None
+        if interrupt is not None:
+            rounds: list[dict[str, Any]] = []
+            current_interrupt = interrupt
+            last_payload = _interrupt_payload(interrupt)
+            round_no = 0
+            # A resume turn may itself trigger another write/HITL; keep
+            # answering until the graph stops asking or max_rounds is hit.
+            while (
+                done.get("status") == "awaiting_confirmation"
+                and current_interrupt is not None
+                and round_no < max_rounds
+            ):
+                decision = decisions[min(round_no, len(decisions) - 1)]
+                if decision == "defer":
+                    break
+                if hitl_delay_s:
+                    time.sleep(hitl_delay_s)
+                answer = (
+                    "取消"
+                    if decision == "reject"
+                    else confirmations[min(round_no, len(confirmations) - 1)]
+                )
+                resume_start, done, next_interrupt = _turn(
+                    client,
+                    f"{base_url}/v1/sessions/{session_id}/resume",
+                    auth,
+                    resume=answer,
+                )
+                thread_id = resume_start.get("thread_id") or thread_id
+                rounds.append(
+                    {
+                        "round": round_no + 1,
+                        "decision": decision,
+                        "state": (
+                            "awaiting_confirmation"
+                            if next_interrupt is not None
+                            else (
+                                "cancelled"
+                                if decision == "reject"
+                                else "approved"
+                            )
+                        ),
+                        "payload": last_payload,
+                    }
+                )
+                current_interrupt = next_interrupt
+                if next_interrupt is not None:
+                    last_payload = _interrupt_payload(next_interrupt)
+                round_no += 1
 
-        if done.get("status") == "awaiting_confirmation":
-            resume_start, _ = _turn(
-                client,
-                f"{base_url}/v1/sessions/{session_id}/resume",
-                auth,
-                resume=confirmation,
-            )
-            thread_id = resume_start.get("thread_id") or thread_id
+            if current_interrupt is not None:
+                state = "awaiting_confirmation"
+                payload = last_payload
+            elif rounds:
+                state = rounds[-1]["state"]
+                payload = rounds[-1]["payload"]
+            else:
+                state = "awaiting_confirmation"
+                payload = last_payload
+            hitl = {"state": state, "payload": payload, "rounds": rounds}
 
-    print(
-        json.dumps(
-            {
-                "session_id": session_id,
-                "thread_id": thread_id,
-                "confirmation": confirmation,
-            },
-            ensure_ascii=False,
-        )
-    )
+    payload = {
+        "session_id": session_id,
+        "thread_id": thread_id,
+        "confirmation": confirmation,
+    }
+    if hitl is not None:
+        payload["hitl"] = hitl
+    print(json.dumps(payload, ensure_ascii=False))
     return 0
 
 

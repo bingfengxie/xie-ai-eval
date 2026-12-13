@@ -15,7 +15,12 @@ def export_badcases(
 ) -> str:
     """Serialise failing samples as JSONL ready for a regression dataset."""
 
-    selected = [sample for sample in results if include_passed or not sample.passed]
+    selected = [
+        sample
+        for sample in results
+        if (include_passed or not sample.passed)
+        and sample.target.status not in {"hitl_pending", "hitl_expired"}
+    ]
     if limit is not None:
         selected = selected[: max(0, limit)]
     lines = []
@@ -39,6 +44,11 @@ def export_badcases(
             "latency_ms": round(sample.target.latency_ms, 3),
             "total_tokens": sample.target.total_tokens,
             "cost_usd": round(sample.target.cost_usd, 8),
+            "hitl": (
+                sample.target.hitl.model_dump(mode="json")
+                if sample.target.hitl is not None
+                else None
+            ),
         }
         lines.append(json.dumps(record, ensure_ascii=False, default=str))
     return "\n".join(lines) + ("\n" if lines else "")

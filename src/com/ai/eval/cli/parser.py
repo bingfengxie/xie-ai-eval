@@ -8,6 +8,7 @@ from .commands.compare import cmd_compare
 from .commands.initdb import cmd_init_db
 from .commands.inspect import cmd_list_runs, cmd_show_run
 from .commands.otel import cmd_otlp_server, cmd_show_trace, cmd_traces
+from .commands.reconcile import cmd_reconcile
 from .commands.reports import cmd_badcases, cmd_report
 from .commands.run import cmd_run
 
@@ -82,6 +83,27 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="print machine-readable JSON"
     )
     compare.set_defaults(func=cmd_compare)
+
+    reconcile = subparsers.add_parser(
+        "reconcile",
+        help="attach later /resume traces to pending HITL samples",
+    )
+    reconcile.add_argument("--run-id", required=True)
+    reconcile.add_argument(
+        "--watch",
+        action="store_true",
+        help="keep polling until no pending HITL samples remain",
+    )
+    reconcile.add_argument(
+        "--interval",
+        type=float,
+        default=10.0,
+        help="polling interval in seconds when --watch is used",
+    )
+    reconcile.add_argument(
+        "--no-report", action="store_true", help="skip regenerating report files"
+    )
+    reconcile.set_defaults(func=cmd_reconcile)
 
     report = subparsers.add_parser("report", help="regenerate reports for a stored run")
     report.add_argument("run_id")

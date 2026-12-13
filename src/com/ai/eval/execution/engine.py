@@ -199,7 +199,17 @@ class ExecutionEngine:
         last_result.total_tokens = total_tokens
         last_result.cost_usd = cost
 
-        if last_result.status != "success":
+        if last_result.status in {"hitl_pending", "hitl_expired"}:
+            # Waiting for a human decision (or a resume trace) is not a
+            # failure; metrics are evaluated after `xie-eval reconcile`.
+            return SampleResult(
+                sample=sample,
+                target=last_result,
+                metrics=[],
+                passed=False,
+            )
+
+        if last_result.status not in {"success", "hitl_cancelled"}:
             return SampleResult(
                 sample=sample,
                 target=last_result,
@@ -224,32 +234,7 @@ class ExecutionEngine:
     async def _evaluate(
         self, sample: EvalSample, result: TargetResult
     ) -> list[MetricResult]:
-        async def safe_evaluate(evaluator: BaseEvaluator) -> MetricResult:
-            context = EvalContext(sample=sample, result=result, config=evaluator.config)
-            try:
-                return await evaluator.evaluate(context)
-            except Exception as exc:
-                logger.exception(
-                    "evaluator failed run_id=%s sample_id=%s evaluator=%s metric=%s",
-                    self.run_id,
-                    sample.id,
-                    evaluator.config.type,
-                    evaluator.metric,
-                )
-                return MetricResult(
-                    evaluator=evaluator.config.type,
-                    metric=evaluator.metric,
-                    score=0.0,
-                    passed=False,
-                    reason=f"evaluator error: {type(exc).__name__}: {exc}",
-                    details={"error": str(exc)},
-                )
-
-        return list(
-            await asyncio.gather(
-                *(safe_evaluate(evaluator) for evaluator in self.evaluators)
-            )
-        )
+        return await evaluate_metrics(sample, result, self.evaluators)
 
     @staticmethod
     def _skipped(sample: EvalSample, reason: str) -> SampleResult:
@@ -266,3 +251,38 @@ class ExecutionEngine:
             metrics=[],
             passed=False,
         )
+
+
+async def evaluate_metrics(
+    sample: EvalSample,
+    result: TargetResult,
+    evaluators: list[BaseEvaluator],
+) -> list[MetricResult]:
+    """Run all evaluators, isolating individual failures.
+
+    Shared by the execution engine and the HITL reconcile command.
+    """
+
+    async def safe_evaluate(evaluator: BaseEvaluator) -> MetricResult:
+        context = EvalContext(sample=sample, result=result, config=evaluator.config)
+        try:
+            return await evaluator.evaluate(context)
+        except Exception as exc:
+            logger.exception(
+                "evaluator failed sample_id=%s evaluator=%s metric=%s",
+                sample.id,
+                evaluator.config.type,
+                evaluator.metric,
+            )
+            return MetricResult(
+                evaluator=evaluator.config.type,
+                metric=evaluator.metric,
+                score=0.0,
+                passed=False,
+                reason=f"evaluator error: {type(exc).__name__}: {exc}",
+                details={"error": str(exc)},
+            )
+
+    return list(
+        await asyncio.gather(*(safe_evaluate(evaluator) for evaluator in evaluators))
+    )

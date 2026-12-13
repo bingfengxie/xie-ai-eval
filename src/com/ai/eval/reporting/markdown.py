@@ -24,7 +24,7 @@ def render_markdown(run: RunRecord, results: list[SampleResult]) -> str:
             f"| Status | **{run.status}** |",
             f"| Started | {fmt_time(summary.started_at)} |",
             f"| Duration | {summary.duration_s:.2f}s |",
-            f"| Samples | {summary.total} (success {summary.succeeded}, failed {summary.failed}, skipped {summary.skipped}) |",
+            f"| Samples | {summary.total} (success {summary.succeeded}, failed {summary.failed}, skipped {summary.skipped}, pending {summary.pending}) |",
             f"| Passed samples | {summary.passed} / {summary.total} ({pct(summary.pass_rate)}) |",
             f"| Weighted score | {score(summary.overall_score)} |",
             f"| Avg / P95 latency | {summary.avg_latency_ms:.1f} ms / {summary.p95_latency_ms:.1f} ms |",
@@ -54,7 +54,35 @@ def render_markdown(run: RunRecord, results: list[SampleResult]) -> str:
         )
     lines.append("")
 
-    failures = [sample for sample in results if not sample.passed]
+    hitl_samples = [sample for sample in results if sample.target.hitl is not None]
+    if hitl_samples:
+        lines.append(f"## HITL samples ({len(hitl_samples)})")
+        lines.append("")
+        lines.append(
+            "| Sample | Status | HITL state | Tools | Preview trace | Final trace | Reason |"
+        )
+        lines.append("| --- | --- | --- | --- | --- | --- | --- |")
+        for sample in hitl_samples:
+            hitl = sample.target.hitl
+            tools = ", ".join(
+                str(call.get("name"))
+                for call in hitl.tool_calls
+                if call.get("name")
+            )
+            lines.append(
+                f"| `{sample.sample.id}` | `{sample.target.status}` | "
+                f"`{hitl.state}` | {md_cell(tools or '-')} | "
+                f"`{hitl.preview_trace_id or '-'}` | `{hitl.final_trace_id or '-'}` | "
+                f"{md_cell(hitl.reason or '-')} |"
+            )
+        lines.append("")
+
+    failures = [
+        sample
+        for sample in results
+        if not sample.passed
+        and sample.target.status not in {"hitl_pending", "hitl_expired"}
+    ]
     lines.append(f"## Failed samples ({len(failures)})")
     lines.append("")
     if not failures:

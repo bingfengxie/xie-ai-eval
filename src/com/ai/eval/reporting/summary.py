@@ -55,6 +55,14 @@ def build_summary(
     succeeded = sum(1 for item in results if item.target.status == "success")
     failed = sum(1 for item in results if item.target.status in {"error", "timeout"})
     skipped = sum(1 for item in results if item.target.status == "skipped")
+    pending = sum(
+        1
+        for item in results
+        if item.target.status in {"hitl_pending", "hitl_expired"}
+    )
+    cancelled = sum(
+        1 for item in results if item.target.status == "hitl_cancelled"
+    )
     passed = sum(1 for item in results if item.passed)
 
     latencies = [
@@ -105,7 +113,10 @@ def build_summary(
         if weighted
         else 0.0
     )
-    pass_rate = passed / total if total else 0.0
+    # Pending HITL samples have no verdict yet; keep them out of the pass-rate
+    # denominator so an unfinished approval does not look like a failure.
+    evaluated = total - pending
+    pass_rate = passed / evaluated if evaluated else 0.0
 
     started = started_at if started_at is not None else time.time()
     finished = finished_at if finished_at is not None else time.time()
@@ -115,6 +126,8 @@ def build_summary(
         succeeded=succeeded,
         failed=failed,
         skipped=skipped,
+        pending=pending,
+        cancelled=cancelled,
         passed=passed,
         pass_rate=pass_rate,
         overall_score=overall_score,
@@ -134,12 +147,18 @@ def build_summary(
 def _build_alerts(
     metrics: list[MetricSummary], overall_pass_rate: float, thresholds: dict[str, float]
 ) -> list[Alert]:
+    # No metrics were evaluated (e.g. every sample is HITL-pending): a 0%
+    # value here is "not decided yet", not an alert.
+    if not any(metric.count for metric in metrics):
+        return []
     alerts: list[Alert] = []
     by_name = {metric.metric: metric for metric in metrics}
     for name, threshold in thresholds.items():
         if name == "overall_pass_rate":
             actual = overall_pass_rate
         elif name in by_name:
+            if by_name[name].count == 0:
+                continue
             actual = by_name[name].pass_rate
         else:
             actual = 0.0
@@ -160,8 +179,20 @@ def _build_alerts(
 
 
 def derive_run_status(summary: RunSummary) -> RunStatus:
-    if summary.total == 0 or summary.succeeded == 0:
+    if summary.total == 0:
         return "failed"
-    if summary.failed > 0 or summary.skipped > 0:
+    if summary.pending == summary.total:
+        return "pending"
+    if summary.pending > 0 and summary.succeeded == 0 and summary.cancelled == 0:
+        return "partial"
+    if summary.succeeded == 0 and summary.cancelled == 0:
+        return "failed"
+    if (
+        summary.succeeded == 0
+        and summary.cancelled > 0
+        and summary.passed == 0
+    ):
+        return "failed"
+    if summary.pending > 0 or summary.failed > 0 or summary.skipped > 0:
         return "partial"
     return "completed"

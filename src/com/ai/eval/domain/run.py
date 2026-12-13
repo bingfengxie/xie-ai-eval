@@ -35,6 +35,8 @@ class RunSummary(BaseModel):
     succeeded: int = 0
     failed: int = 0
     skipped: int = 0
+    pending: int = 0
+    cancelled: int = 0
     passed: int = 0
     pass_rate: float = 0.0
     overall_score: float = 0.0

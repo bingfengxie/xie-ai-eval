@@ -1,7 +1,7 @@
 """Execution orchestration: budgets, scheduling and the run engine."""
 
 from .budget import BudgetTracker
-from .engine import ExecutionEngine, ProgressCallback
+from .engine import ExecutionEngine, ProgressCallback, evaluate_metrics
 from .scheduler import (
     JobOutcome,
     PriorityScheduler,
@@ -13,6 +13,7 @@ from .scheduler import (
 __all__ = [
     "BudgetTracker",
     "ExecutionEngine",
+    "evaluate_metrics",
     "JobOutcome",
     "PriorityScheduler",
     "ProgressCallback",

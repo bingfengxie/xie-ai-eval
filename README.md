@@ -230,14 +230,56 @@ target:
    （含 `langsmith.metadata.*`）；
 4. `correlation.mode: claim` 或 `allow_claim_fallback: true` 时，按接收顺序认领最老的未认领 trace。
 
-`wait_for_status: ok` 用于跳过 act-agent HITL 预览阶段被标记为 error 的 trace，等 `/resume` 的成功 trace。
-`settle_s` 解决的是另一个时序问题：预览 trace 在刚到达时状态还是 `ok`，如果立刻认领，
-后续 `/resume` 的 trace 就会在评测开始后才到达。设置 `settle_s: 8` 后，只有当一个匹配的
-trace 连续 N 秒没有新的 span 批次到达才会被认领，从而等到最终那一轮的 trace。
-OTel BatchSpanProcessor 可能把同一条 trace 拆成间隔约 5 秒的两批，因此建议 8–10 秒。
+`wait_for_status: ok` 不再丢弃 HITL 预览 trace：`tools` span 标记
+`langsmith.metadata.hitl_required=true` 且带有 `GraphInterrupt` 事件时，该 trace 会被识别为
+HITL 预览并进入 `hitl_pending`，不会当成 agent error。
+`settle_s` 只解决**连续事件**的时序问题：同一条 trace 的 span 可能被 BatchSpanProcessor
+拆成间隔约 5 秒的两批，静默 8–10 秒再认领。HITL 是**非连续事件**，不使用静默窗口等待审批。
 
 配置了 `agent_command` 时，Target 还会忽略本次 sample 启动之前接收到的 trace，避免
 sample id 固定（如 `act-create-001`）时误匹配上一次运行遗留的未认领 trace。
+
+### HITL（人工审批）
+
+写操作会触发 act-agent 的 HITL interrupt。xie-eval 将审批建模为正式状态：
+
+| 状态 | 含义 | 指标 |
+| --- | --- | --- |
+| `hitl_pending` | 预览已到达，等待人工决定或 `/resume` trace | 暂不计算，不计入失败 |
+| `hitl_cancelled` | 用户拒绝，resume trace 带 `hitl_verdict=cancel` | 按用例预期正常评测 |
+| `hitl_expired` | 超过 `expire_after_s` 仍无 resume trace | 暂不计算 |
+| `success` / `error` | 审批通过并执行完成 | 正常评测 |
+
+```yaml
+correlation:
+  settle_s: 8              # 只用于连续 trace 的 span 批次收敛
+  hitl:
+    expire_after_s: 86400  # pending 过期时间
+```
+
+- 未审批（驱动 `defer` 或无审批信号）：运行立即返回 `hitl_pending`，样本写入
+  `samples.hitl_*` 列（`hitl_state` / `hitl_json` / `preview_trace_id` /
+  `final_trace_id`），控制台显示 `HITL`，报告单独列出，不算失败。
+- 驱动已立即审批（`hitl.state=approved/cancelled`）：resume trace 是本次操作的
+  连续结果，本次运行会等待其到达并正常评测；这里等待的是 trace 到达，不是人工决定。
+- 不存在固定的 in-run 审批等待时间（不再支持 `wait` 模式）：真实用户的审批可能
+  几秒或几小时后才发生，统一交给 `reconcile`。
+- 审批通过/拒绝后，最终 trace 会正常评测；拒绝场景由数据集期望决定通过与否。
+- 延迟审批（如数小时后）：启动常驻接收器保存 `/resume` trace，再执行
+
+  ```bash
+  xie-eval otlp-server --port 4318
+  xie-eval reconcile --run-id <id>            # 处理一次
+  xie-eval reconcile --run-id <id> --watch    # 持续轮询
+  ```
+
+  命令会更新 samples / sample_metrics / run summary 并重新生成报告。
+- 驱动侧通过数据集 metadata 控制审批行为：
+
+  ```json
+  "hitl": {"decision": "confirm | reject | defer", "delay_s": 0}
+  ```
+  `defer` 表示本轮不审批，留给后续 `reconcile`。
 
 ### 数据流
 
