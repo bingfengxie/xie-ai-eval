@@ -19,6 +19,7 @@ from ..execution import (
     ProgressCallback,
     ScheduledJob,
 )
+from ..logging_setup import reset_run_id, set_run_id
 from ..reporting import (
     build_summary,
     derive_run_status,
@@ -76,7 +77,28 @@ class EvalPlatform:
         progress: ProgressCallback | None = None,
         write_reports: bool = True,
     ) -> RunOutcome:
-        run_id = run_id or generate_run_id(config.name)
+        resolved_run_id = run_id or generate_run_id(config.name)
+        token = set_run_id(resolved_run_id)
+        try:
+            return await self._run_task(
+                config,
+                run_id=resolved_run_id,
+                output_dir=output_dir,
+                progress=progress,
+                write_reports=write_reports,
+            )
+        finally:
+            reset_run_id(token)
+
+    async def _run_task(
+        self,
+        config: TaskConfig,
+        *,
+        run_id: str,
+        output_dir: str | Path | None = None,
+        progress: ProgressCallback | None = None,
+        write_reports: bool = True,
+    ) -> RunOutcome:
         logger.info(
             "run request received run_id=%s task=%s target_type=%s dataset=%s",
             run_id,

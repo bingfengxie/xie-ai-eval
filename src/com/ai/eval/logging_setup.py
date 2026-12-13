@@ -10,18 +10,121 @@ environment variables:
     Target directory (default ``<project>/logs``).
 ``XIE_EVAL_LOG_BACKUP_DAYS``
     Number of rotated daily files to keep (default ``14``).
+
+Every record is prefixed with the business ids that are active in the current
+execution context::
+
+    2026-12-11 10:00:00 INFO [com.ai.eval.execution.engine]【trace_id=... run_id=...】 ...
+
+``run_id`` is set once per evaluation run, ``trace_id`` once the trace for the
+current sample has been correlated.  Call :func:`set_run_id` /
+:func:`set_trace_id` (or the context managers) in the code paths that own those
+ids; logs emitted elsewhere still work, they simply omit the bracket.
 """
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import Token
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 
 LOGGER_NAME = "com.ai.eval"
 LOG_FILENAME = "xie-eval.log"
 _HANDLER_MARK = "_xie_eval_handler"
+
+_run_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "xie_eval_run_id", default=None
+)
+_trace_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "xie_eval_trace_id", default=None
+)
+
+
+# ---------------------------------------------------------------------------
+# Execution-context ids
+# ---------------------------------------------------------------------------
+
+
+def set_run_id(run_id: str | None) -> Token:
+    """Bind the current run id to this execution context."""
+
+    return _run_id_var.set(run_id or None)
+
+
+def reset_run_id(token: Token) -> None:
+    _run_id_var.reset(token)
+
+
+def set_trace_id(trace_id: str | None) -> Token:
+    """Bind the current OTLP trace id to this execution context."""
+
+    return _trace_id_var.set(trace_id or None)
+
+
+def reset_trace_id(token: Token) -> None:
+    _trace_id_var.reset(token)
+
+
+def current_run_id() -> str | None:
+    return _run_id_var.get()
+
+
+def current_trace_id() -> str | None:
+    return _trace_id_var.get()
+
+
+@contextmanager
+def run_log_context(run_id: str | None) -> Iterator[None]:
+    token = set_run_id(run_id)
+    try:
+        yield
+    finally:
+        reset_run_id(token)
+
+
+@contextmanager
+def trace_log_context(trace_id: str | None) -> Iterator[None]:
+    token = set_trace_id(trace_id)
+    try:
+        yield
+    finally:
+        reset_trace_id(token)
+
+
+# ---------------------------------------------------------------------------
+# Formatter / filter
+# ---------------------------------------------------------------------------
+
+
+class LogContextFilter(logging.Filter):
+    """Attach the active run/trace ids to every log record."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not getattr(record, "run_id", None):
+            record.run_id = _run_id_var.get()
+        if not getattr(record, "trace_id", None):
+            record.trace_id = _trace_id_var.get()
+        return True
+
+
+class LogContextFormatter(logging.Formatter):
+    """Render ``【trace_id=... run_id=...】`` between package and message."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        parts: list[str] = []
+        trace_id = getattr(record, "trace_id", None)
+        run_id = getattr(record, "run_id", None)
+        if trace_id:
+            parts.append(f"trace_id={trace_id}")
+        if run_id:
+            parts.append(f"run_id={run_id}")
+        record.log_context = f"【{' '.join(parts)}】" if parts else ""
+        return super().format(record)
 
 
 def default_log_dir() -> Path:
@@ -73,9 +176,10 @@ def configure_logging(
         encoding="utf-8",
     )
     setattr(handler, _HANDLER_MARK, True)
+    handler.addFilter(LogContextFilter())
     handler.setFormatter(
-        logging.Formatter(
-            "%(asctime)s %(levelname)s [%(name)s] %(message)s",
+        LogContextFormatter(
+            "%(asctime)s %(levelname)s [%(name)s]%(log_context)s %(message)s",
             datefmt="%Y-%m-%d %H:%M:%S",
         )
     )

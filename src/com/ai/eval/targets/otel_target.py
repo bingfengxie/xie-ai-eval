@@ -27,6 +27,7 @@ import uuid
 from typing import Any
 
 from ..domain import EvalSample, TargetResult, TargetTrace
+from ..logging_setup import set_trace_id
 from .base import BaseTarget
 
 logger = logging.getLogger(__name__)
@@ -176,6 +177,7 @@ class OtelTarget(BaseTarget):
 
     async def _run_buffer(self, sample: EvalSample) -> TargetResult:
         trace_id = uuid.uuid4().hex
+        set_trace_id(trace_id)
         self.buffer.set_trace_id(trace_id)
         self.buffer.drain()  # clear any stale spans
 
@@ -238,6 +240,7 @@ class OtelTarget(BaseTarget):
         trace_since = wall_started if self.agent_command else None
         runtime_info: dict[str, Any] = {}
         agent_error: str | None = None
+        agent_finished_at: float | None = None
         logger.info(
             "otlp collector waiting run_id=%s sample_id=%s service=%s "
             "timeout_s=%.1f settle_s=%.1f sample_id_attribute=%s "
@@ -262,7 +265,14 @@ class OtelTarget(BaseTarget):
                     sample.id,
                     agent_error,
                 )
+            finally:
+                agent_finished_at = time.time()
 
+        agent_finished = (
+            not self.agent_command
+            or agent_error is not None
+            or runtime_info.get("_returncode") is not None
+        )
         explicit_trace_id = (
             runtime_info.get("trace_id")
             or sample.metadata.get("trace_id")
@@ -284,6 +294,7 @@ class OtelTarget(BaseTarget):
             and self._correlation_mode == "attribute"
         )
         pending: dict[str, Any] | None = None
+        pending_unacceptable_since: float | None = None
 
         while True:
             now = asyncio.get_running_loop().time()
@@ -298,17 +309,23 @@ class OtelTarget(BaseTarget):
             )
             if trace is not None and settle_enabled:
                 trace_id = str(trace["trace_id"])
+                set_trace_id(trace_id)
                 received_at = float(trace.get("received_at") or 0.0)
-                quiet_s = time.time() - received_at
+                # The exporter flushes spans asynchronously: the last batch can
+                # arrive after the agent command returns.  The quiet window
+                # therefore starts no earlier than the agent command completion.
+                quiet_origin = max(received_at, agent_finished_at or 0.0)
+                quiet_s = time.time() - quiet_origin
                 if quiet_s < self._settle_s:
                     changed = (
                         pending is None
                         or pending.get("trace_id") != trace_id
-                        or pending.get("received_at") != received_at
+                        or pending.get("quiet_origin") != quiet_origin
                     )
                     pending = {
                         "trace_id": trace_id,
                         "received_at": received_at,
+                        "quiet_origin": quiet_origin,
                         "status": trace.get("status"),
                         "root": trace.get("root_span_name"),
                         "spans": trace.get("span_count"),
@@ -318,7 +335,7 @@ class OtelTarget(BaseTarget):
                         logger.info(
                             "otlp trace candidate found, waiting for quiet window "
                             "run_id=%s sample_id=%s trace_id=%s root=%s spans=%s "
-                            "status=%s matched_by=%s settle_s=%.1f received_ago_s=%.2f",
+                            "status=%s matched_by=%s settle_s=%.1f quiet_s=%.2f",
                             self.run_id,
                             sample.id,
                             trace_id,
@@ -355,11 +372,43 @@ class OtelTarget(BaseTarget):
                             trace.get("status"),
                             quiet_s,
                         )
+            if trace is None and pending is not None and agent_finished:
+                # A trace matched but more exported spans changed it to an
+                # unacceptable status (e.g. HITL preview -> error).  If the
+                # agent has finished and no later successful trace shows up
+                # within the fallback grace period, fail fast instead of
+                # blocking until the full wait timeout.
+                current = await asyncio.to_thread(
+                    self.store.get_otel_trace, pending["trace_id"]
+                )
+                if current is not None and not self._acceptable(current):
+                    if pending_unacceptable_since is None:
+                        pending_unacceptable_since = now
+                    elif (
+                        now - pending_unacceptable_since
+                        >= self._fallback_after_s
+                    ):
+                        logger.error(
+                            "matched trace became unacceptable and no later trace "
+                            "arrived run_id=%s sample_id=%s trace_id=%s status=%s "
+                            "waited_s=%.1f",
+                            self.run_id,
+                            sample.id,
+                            pending["trace_id"],
+                            current.get("status"),
+                            now - pending_unacceptable_since,
+                        )
+                        break
+                else:
+                    pending_unacceptable_since = None
             if trace is not None:
                 break
             if now >= deadline:
                 break
             await asyncio.sleep(self.poll_interval_s)
+
+        if trace is not None:
+            set_trace_id(str(trace["trace_id"]))
 
         if trace is None:
             recent: list[dict[str, Any]] = []
@@ -393,7 +442,9 @@ class OtelTarget(BaseTarget):
                     pending["status"] = current.get("status")
                     pending["spans"] = current.get("span_count")
                     pending["root"] = current.get("root_span_name")
-                quiet_s = time.time() - float(pending["received_at"])
+                quiet_s = time.time() - float(
+                    pending.get("quiet_origin") or pending["received_at"]
+                )
                 logger.error(
                     "otlp trace correlation timed out after candidate match "
                     "run_id=%s sample_id=%s service=%s trace_id=%s root=%s "

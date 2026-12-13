@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from ..logging_setup import reset_trace_id, set_trace_id
 from .decoder import OtlpDecodeError, decode_otlp, encode_otlp_response
 
 logger = logging.getLogger(__name__)
@@ -223,21 +224,34 @@ class OtlpReceiver:
             logger.warning("otlp decode failed path=%s error=%s", path, exc)
             _send_json(handler, HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
-        logger.info(
-            "otlp batch decoded path=%s spans=%d traces=%d",
-            path,
-            len(spans),
-            len({span.get("trace_id") for span in spans if span.get("trace_id")}),
+        trace_ids = {
+            str(span.get("trace_id"))
+            for span in spans
+            if span.get("trace_id")
+        }
+        # A batch usually carries exactly one trace; bind it so every log line
+        # for the persist path shows the trace id.
+        trace_token = set_trace_id(
+            next(iter(trace_ids)) if len(trace_ids) == 1 else None
         )
+        try:
+            logger.info(
+                "otlp batch decoded path=%s spans=%d traces=%d",
+                path,
+                len(spans),
+                len(trace_ids),
+            )
 
-        counts = self.store.save_otel_spans(spans)
-        logger.info(
-            "otlp batch persisted path=%s spans=%d traces=%d trace_ids=%s",
-            path,
-            len(spans),
-            len(counts),
-            ", ".join(counts) or "-",
-        )
+            counts = self.store.save_otel_spans(spans)
+            logger.info(
+                "otlp batch persisted path=%s spans=%d traces=%d trace_ids=%s",
+                path,
+                len(spans),
+                len(counts),
+                ", ".join(counts) or "-",
+            )
+        finally:
+            reset_trace_id(trace_token)
         media_type = (content_type or "").split(";", 1)[0].strip().lower()
         is_json = media_type in {"application/json", "text/json"}
         response = encode_otlp_response(json_response=is_json)

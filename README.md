@@ -78,6 +78,17 @@ uv run xie-eval --dsn postgresql://user:pass@db-host:5432/xie_eval init-db
 2. **核心处理**：数据集加载、trace 解码/关联、逐样本状态、指标、耗时、Token、成本、重试。
 3. **最终落库**：run 开始/完成/失败落库、OTLP 批次落库的 span/trace 数量。
 
+每条日志都会带上当前业务上下文里的关键 ID：
+
+```text
+2026-12-11 10:00:00 INFO [com.ai.eval.execution.engine]【run_id=20261211-...】 sample processed ...
+2026-12-11 10:00:01 INFO [com.ai.eval.targets.otel_target]【trace_id=abc123 run_id=20261211-...】 otlp trace correlated ...
+```
+
+- `run_id`：一次评测任务内所有日志都会携带。
+- `trace_id`：trace 关联成功后，该样本后续的评测/落库日志都会携带；OTLP 接收线程在单 trace 批次下也会携带。
+- 批量接收多个 trace 时，`trace_ids=[...]` 会写在日志正文里。
+
 默认写入 `logs/xie-eval.log`，按天滚动（保留 14 天）。可配置：
 
 | 配置项 | CLI | 环境变量 | 默认值 |
@@ -132,7 +143,7 @@ target:
       sample_id_attribute: xie_eval.sample_id   # 主键：精确匹配 sample.id
       fallback_attributes: [session_id, thread_id, request_id]
       fallback_after_s: 5              # 主键等不到才兜底
-      settle_s: 5                      # trace 静默 N 秒后才认领（多轮/HITL）
+      settle_s: 8                      # trace 静默 N 秒后才认领（多轮/HITL）
       wait_for_status: ok              # 跳过 HITL 预览产生的 error trace
     agent_command: python examples/act_agent_live_driver.py
 ```
@@ -221,8 +232,9 @@ target:
 
 `wait_for_status: ok` 用于跳过 act-agent HITL 预览阶段被标记为 error 的 trace，等 `/resume` 的成功 trace。
 `settle_s` 解决的是另一个时序问题：预览 trace 在刚到达时状态还是 `ok`，如果立刻认领，
-后续 `/resume` 的 trace 就会在评测开始后才到达。设置 `settle_s: 5` 后，只有当一个匹配的
+后续 `/resume` 的 trace 就会在评测开始后才到达。设置 `settle_s: 8` 后，只有当一个匹配的
 trace 连续 N 秒没有新的 span 批次到达才会被认领，从而等到最终那一轮的 trace。
+OTel BatchSpanProcessor 可能把同一条 trace 拆成间隔约 5 秒的两批，因此建议 8–10 秒。
 
 配置了 `agent_command` 时，Target 还会忽略本次 sample 启动之前接收到的 trace，避免
 sample id 固定（如 `act-create-001`）时误匹配上一次运行遗留的未认领 trace。

@@ -80,11 +80,17 @@ def main() -> int:
     username = os.environ.get("ACT_AGENT_USERNAME", "admin")
     password = os.environ.get("ACT_AGENT_PASSWORD", "admin123")
     sample_id = os.environ.get("XIE_EVAL_SAMPLE_ID", "").strip()
+    run_id = os.environ.get("XIE_EVAL_RUN_ID", "").strip()
     message = os.environ.get("XIE_EVAL_SAMPLE_INPUT", "").strip()
+    # Dataset templates can reference the current run/sample so multi-step
+    # cases use a fresh, collision-free entity name on every run.
+    message = message.replace("{{run_id}}", run_id).replace(
+        "{{sample_id}}", sample_id
+    )
     metadata = json.loads(os.environ.get("XIE_EVAL_SAMPLE_METADATA") or "{}")
     confirmation = str(
         metadata.get("confirmation") or "确认创建"
-    ).strip()
+    ).strip().replace("{{run_id}}", run_id)
 
     if not message:
         print("XIE_EVAL_SAMPLE_INPUT is empty", file=sys.stderr)

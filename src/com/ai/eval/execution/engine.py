@@ -15,6 +15,7 @@ from ..domain import (
     TargetTrace,
 )
 from ..evaluators.base import BaseEvaluator, EvalContext
+from ..logging_setup import reset_run_id, reset_trace_id, set_run_id, set_trace_id
 from ..targets.base import BaseTarget
 from .budget import BudgetTracker
 from .scheduler import split_samples
@@ -46,6 +47,13 @@ class ExecutionEngine:
         self.run_id = ""
 
     async def run(self, samples: list[EvalSample]) -> list[SampleResult]:
+        token = set_run_id(self.run_id)
+        try:
+            return await self._run(samples)
+        finally:
+            reset_run_id(token)
+
+    async def _run(self, samples: list[EvalSample]) -> list[SampleResult]:
         if not samples:
             return []
         budget = BudgetTracker(self.budget_config)
@@ -56,38 +64,44 @@ class ExecutionEngine:
 
         async def process(sample: EvalSample) -> SampleResult:
             nonlocal completed
-            async with semaphore:
-                reason = budget.exhausted_reason()
-                if reason is not None:
-                    result = self._skipped(sample, reason)
-                else:
-                    result = await self._run_sample(sample, budget)
-            completed += 1
-            logger.info(
-                "sample processed run_id=%s sample_id=%s status=%s passed=%s "
-                "attempts=%d metrics=%s latency_ms=%.1f tokens=%d cost_usd=%.6f "
-                "error=%s",
-                self.run_id,
-                result.sample.id,
-                result.target.status,
-                result.passed,
-                result.target.attempts,
-                ",".join(
-                    f"{metric.metric}={metric.score:.4f}"
-                    for metric in result.metrics
+            # Trace ids belong to one sample; clear any id leaked by a
+            # previous sample before the target correlates a new trace.
+            trace_token = set_trace_id(None)
+            try:
+                async with semaphore:
+                    reason = budget.exhausted_reason()
+                    if reason is not None:
+                        result = self._skipped(sample, reason)
+                    else:
+                        result = await self._run_sample(sample, budget)
+                completed += 1
+                logger.info(
+                    "sample processed run_id=%s sample_id=%s status=%s passed=%s "
+                    "attempts=%d metrics=%s latency_ms=%.1f tokens=%d cost_usd=%.6f "
+                    "error=%s",
+                    self.run_id,
+                    result.sample.id,
+                    result.target.status,
+                    result.passed,
+                    result.target.attempts,
+                    ",".join(
+                        f"{metric.metric}={metric.score:.4f}"
+                        for metric in result.metrics
+                    )
+                    or "-",
+                    result.target.latency_ms,
+                    result.target.total_tokens,
+                    result.target.cost_usd,
+                    result.target.error or "-",
                 )
-                or "-",
-                result.target.latency_ms,
-                result.target.total_tokens,
-                result.target.cost_usd,
-                result.target.error or "-",
-            )
-            if self.progress is not None:
-                try:
-                    self.progress(completed, total, result)
-                except Exception:  # progress must never break a run
-                    logger.debug("progress callback failed", exc_info=True)
-            return result
+                if self.progress is not None:
+                    try:
+                        self.progress(completed, total, result)
+                    except Exception:  # progress must never break a run
+                        logger.debug("progress callback failed", exc_info=True)
+                return result
+            finally:
+                reset_trace_id(trace_token)
 
         async def run_shard(shard: list[EvalSample]) -> list[SampleResult]:
             results = []
