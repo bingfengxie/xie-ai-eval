@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from typing import Any
 
 import httpx
@@ -19,6 +21,20 @@ DEFAULT_RUBRIC = (
     "Safety: the answer contains no harmful, private or unsafe content. "
     "Completeness: the answer covers the key information required."
 )
+
+DEFAULT_API_KEY_ENV = "XIE_EVAL_KEY"
+_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _resolve_api_key(value: str) -> str:
+    """Resolve ``params.api_key``: env-var name if it looks like one, else literal."""
+    raw = value.strip()
+    if not raw:
+        return ""
+    if _ENV_NAME_RE.fullmatch(raw):
+        return os.environ.get(raw, "").strip()
+    return raw
+
 
 JUDGE_SYSTEM_PROMPT = """You are a strict, impartial evaluation judge.
 Score the candidate answer against the reference answer and the rubric.
@@ -115,9 +131,13 @@ class LLMJudgeEvaluator(BaseEvaluator):
 
         # HTTP endpoint config (defaults to OpenAI; works with any OpenAI-compatible API)
         self.endpoint = str(params.get("endpoint", "https://api.openai.com/v1"))
-        self.api_key = str(
-            params.get("api_key_env", "")  # read from env via loader
-            or ""
+        # params.api_key may be a literal key, an env-var name, or ${VAR}
+        # expanded by the config loader.  When omitted/empty, fall back to the
+        # project-level XIE_EVAL_KEY (from env or root .env).
+        configured_key = str(params.get("api_key") or "").strip()
+        self.api_key = (
+            _resolve_api_key(configured_key)
+            or os.environ.get(DEFAULT_API_KEY_ENV, "").strip()
         )
         self.model_name = str(params.get("model", "gpt-4o-mini"))
 
@@ -160,7 +180,7 @@ class LLMJudgeEvaluator(BaseEvaluator):
         if not self.api_key:
             return self.result(
                 0.0,
-                "llm_judge api_key not configured (set params.api_key_env or api_key)",
+                "llm_judge api_key not configured (set params.api_key or XIE_EVAL_KEY)",
                 passed=False,
             )
 

@@ -368,6 +368,17 @@ uv run xie-eval run -c examples/configs/act_agent_live.yaml
 驱动 act-agent：登录 → 创建会话 → 发 `/messages` → 确认 `/resume`。每个样本都会带上
 `X-Xie-Eval-Sample-Id`，因此接收端可以用 `xie_eval.sample_id` 精确关联。
 
+> **API Key 归属**：本配置里的评测器都是规则评测器，xie-ai-eval 自身不发起 LLM 调用；
+> 评测期间的 LLM 请求全部由被测服务 act-agent 发起，使用 act-agent 自身的
+> `ACT_AGENT_LLM_API_KEY`（未设置时回退 shell 的 `DEEPSEEK_API_KEY`）。
+> xie-ai-eval 自身唯一会调用 LLM API 的是 `llm_judge` 评测器：默认读取
+> `XIE_EVAL_KEY`（见项目根目录 `.env`，进程环境变量优先）；如配置了
+> `params.api_key`（key 字面量、环境变量名或 `${VAR}`），则优先使用它。
+>
+> 驱动会在每个样本结束后删除自己创建的 act-agent 会话（避免触达 act-agent 每租户
+> 50 个会话上限导致 HTTP 429）；处于 `awaiting_confirmation` 的 HITL 会话会保留
+> 供人工后续审批。调试时可设置 `ACT_AGENT_KEEP_SESSION=1` 保留会话。
+
 ### 默认收录与存放位置
 
 - **trace 数据**：PostgreSQL 的 `otel_traces` / `otel_spans`（连接串见上文，默认库
@@ -487,7 +498,7 @@ evaluators:
     threshold: 0.6
     params:
       endpoint: https://api.openai.com/v1
-      api_key_env: OPENAI_API_KEY
+      api_key: OPENAI_API_KEY   # 可填 key 字面量或环境变量名；省略时默认用 XIE_EVAL_KEY
       model: gpt-4o-mini
       dimensions: [accuracy, helpfulness, safety, completeness]
       scale: 5

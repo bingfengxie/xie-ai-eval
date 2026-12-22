@@ -7,6 +7,10 @@ sub-packages are importable directly (``config``, ``targets``, ``evaluators``,
 
 from __future__ import annotations
 
+from .env import load_env_file
+
+load_env_file()
+
 __version__ = "0.1.0"
 
 __all__ = ["__version__"]

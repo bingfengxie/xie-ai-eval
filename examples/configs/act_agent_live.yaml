@@ -46,6 +46,10 @@ target:
     #   ACT_AGENT_OTEL_ENABLED=true
     #   ACT_AGENT_OTEL_ENDPOINT=http://127.0.0.1:4318/v1/traces
     #   ACT_AGENT_OTEL_HEADERS=authorization=Bearer <token>   (when auth is on)
+    # LLM calls during this evaluation are made by act-agent; xie-ai-eval's own
+    # LLM call path is llm_judge (params.api_key / XIE_EVAL_KEY), not used in this config.
+    # Driver cleans up the session it creates after each sample (except
+    # pending HITL); set ACT_AGENT_KEEP_SESSION=1 to retain them for debugging.
     agent_command: python examples/act_agent_live_driver.py
     agent_cwd: ../..
     agent_env:
@@ -66,6 +70,12 @@ evaluators:
     params:
       mode: all
       case_sensitive: false
+  # - type: llm_judge
+  #   name: response_quality
+  #   params:
+  #     endpoint: https://api.deepseek.com/v1
+  #     model: deepseek-flash
+  #     api_key: XIE_EVAL_KEY
 
 budget:
   max_seconds: 600

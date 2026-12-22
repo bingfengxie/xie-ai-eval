@@ -287,6 +287,8 @@ class OtelTarget(BaseTarget):
             or agent_error is not None
             or runtime_info.get("_returncode") is not None
         )
+        agent_returncode = runtime_info.get("_returncode")
+        agent_failed = agent_error is not None or agent_returncode not in (None, 0)
         driver_hitl = runtime_info.get("hitl")
         driver_hitl_state = ""
         if isinstance(driver_hitl, dict):
@@ -319,7 +321,7 @@ class OtelTarget(BaseTarget):
         hitl_preview_trace: dict[str, Any] | None = None
         hitl_exclude_trace_id: str | None = None
 
-        while True:
+        while not agent_failed:
             now = asyncio.get_running_loop().time()
             trace = await self._lookup_trace(
                 explicit_trace_id,
@@ -594,6 +596,32 @@ class OtelTarget(BaseTarget):
             )
 
         if trace is None:
+            agent_detail = agent_error or (runtime_info.get("_stderr") or "").strip()
+            if agent_failed:
+                elapsed = asyncio.get_running_loop().time() - started_at
+                if agent_error is not None:
+                    message = f"agent command failed: {agent_error}"
+                else:
+                    message = (
+                        f"agent command exited with code {agent_returncode} "
+                        f"for sample {sample.id!r}: {agent_detail[-500:]}"
+                    )
+                logger.error(
+                    "agent command failed, skipping trace wait run_id=%s "
+                    "sample_id=%s elapsed_s=%.1f returncode=%s error=%s stderr=%s",
+                    self.run_id,
+                    sample.id,
+                    elapsed,
+                    agent_returncode,
+                    agent_error or "-",
+                    agent_detail[-500:] or "-",
+                )
+                return TargetResult(
+                    sample_id=sample.id,
+                    status="error",
+                    error=message,
+                    trace=TargetTrace(),
+                )
             recent: list[dict[str, Any]] = []
             try:
                 recent = await asyncio.to_thread(
@@ -610,7 +638,6 @@ class OtelTarget(BaseTarget):
                     sample.id,
                 )
             elapsed = asyncio.get_running_loop().time() - started_at
-            agent_detail = agent_error or (runtime_info.get("_stderr") or "").strip()
             if pending is not None:
                 # A candidate matched but never left the quiet window (or was
                 # claimed elsewhere).  Report its *current* state so the log

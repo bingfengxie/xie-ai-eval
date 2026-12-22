@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import json
+import sys
 import time
 import uuid
 
@@ -282,6 +283,7 @@ def _collector_config(
     fallback_after_s: float = 5.0,
     settle_s: float = 0.0,
     wait_timeout_s: float = 0.3,
+    agent_command: list[str] | None = None,
 ) -> TargetConfig:
     otel = OtelConfig(
         service_name="act-agent",
@@ -292,6 +294,7 @@ def _collector_config(
             fallback_after_s=fallback_after_s,
             settle_s=settle_s,
         ),
+        agent_command=agent_command,
         wait_timeout_s=wait_timeout_s,
         poll_interval_s=0.02,
     )
@@ -562,6 +565,32 @@ async def test_collector_uses_explicit_trace_id(store: PostgresStore) -> None:
         assert "中秋节16" in result.output
     finally:
         _delete_traces(store, trace_id)
+
+
+async def test_collector_fails_fast_when_agent_command_exits_nonzero(
+    store: PostgresStore,
+) -> None:
+    sample_id = _unique("s")
+    run_id = _unique("run")
+    command = [
+        sys.executable,
+        "-c",
+        "import sys; sys.stderr.write('session limit reached'); sys.exit(1)",
+    ]
+    target = build_target(
+        _collector_config(agent_command=command, wait_timeout_s=5.0), store=store
+    )
+    target.run_id = run_id
+    started = time.monotonic()
+    try:
+        result = await target.run(EvalSample(id=sample_id, input="新建活动"))
+    finally:
+        target.close()
+
+    assert time.monotonic() - started < 2.0
+    assert result.status == "error"
+    assert "exited with code 1" in (result.error or "")
+    assert "session limit reached" in (result.error or "")
 
 
 def test_protobuf_decoder_rejects_unsupported_content_type() -> None:

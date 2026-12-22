@@ -129,6 +129,15 @@ def main() -> int:
         print("XIE_EVAL_SAMPLE_INPUT is empty", file=sys.stderr)
         return 2
 
+    keep_session = os.environ.get("ACT_AGENT_KEEP_SESSION", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    session_id = ""
+    thread_id = ""
+    hitl: dict[str, Any] | None = None
     with httpx.Client(timeout=300) as client:
         login = client.post(
             f"{base_url}/v1/auth/login",
@@ -136,83 +145,114 @@ def main() -> int:
         )
         login.raise_for_status()
         token = login.json()["access_token"]
-        auth = {"Authorization": f"Bearer {token}"}
+        plain_auth = {"Authorization": f"Bearer {token}"}
+        auth = dict(plain_auth)
         if sample_id:
-            # act-agent maps this header to the `xie_eval.sample_id` span attr.
+            # act-agent maps this header to the `xie_eval.sample_id` span attr
+            # and selects the dedicated eval LLM API key when configured.
             auth["X-Xie-Eval-Sample-Id"] = sample_id
 
-        session_response = client.post(f"{base_url}/v1/sessions", headers=auth, json={})
-        session_response.raise_for_status()
-        session_id = session_response.json()["id"]
+        try:
+            session_response = client.post(
+                f"{base_url}/v1/sessions", headers=plain_auth, json={}
+            )
+            if session_response.status_code == 429:
+                detail = ""
+                try:
+                    detail = str(session_response.json().get("detail") or "")
+                except ValueError:
+                    detail = session_response.text[:200]
+                raise RuntimeError(
+                    f"act-agent session limit reached (HTTP 429): "
+                    f"{detail or 'too many active sessions'}. "
+                    "Delete old sessions (DELETE /v1/sessions/{id}) or raise "
+                    "ACT_AGENT_MAX_CONCURRENT_SESSIONS_PER_TENANT."
+                )
+            session_response.raise_for_status()
+            session_id = session_response.json()["id"]
 
-        start, done, interrupt = _turn(
-            client,
-            f"{base_url}/v1/sessions/{session_id}/messages",
-            auth,
-            message=message,
-        )
-        thread_id = start.get("thread_id", "")
-        hitl: dict[str, Any] | None = None
-        if interrupt is not None:
-            rounds: list[dict[str, Any]] = []
-            current_interrupt = interrupt
-            last_payload = _interrupt_payload(interrupt)
-            round_no = 0
-            # A resume turn may itself trigger another write/HITL; keep
-            # answering until the graph stops asking or max_rounds is hit.
-            while (
-                done.get("status") == "awaiting_confirmation"
-                and current_interrupt is not None
-                and round_no < max_rounds
-            ):
-                decision = decisions[min(round_no, len(decisions) - 1)]
-                if decision == "defer":
-                    break
-                if hitl_delay_s:
-                    time.sleep(hitl_delay_s)
-                answer = (
-                    "取消"
-                    if decision == "reject"
-                    else confirmations[min(round_no, len(confirmations) - 1)]
-                )
-                resume_start, done, next_interrupt = _turn(
-                    client,
-                    f"{base_url}/v1/sessions/{session_id}/resume",
-                    auth,
-                    resume=answer,
-                )
-                thread_id = resume_start.get("thread_id") or thread_id
-                rounds.append(
-                    {
-                        "round": round_no + 1,
-                        "decision": decision,
-                        "state": (
-                            "awaiting_confirmation"
-                            if next_interrupt is not None
-                            else (
-                                "cancelled"
-                                if decision == "reject"
-                                else "approved"
-                            )
-                        ),
-                        "payload": last_payload,
-                    }
-                )
-                current_interrupt = next_interrupt
-                if next_interrupt is not None:
-                    last_payload = _interrupt_payload(next_interrupt)
-                round_no += 1
+            start, done, interrupt = _turn(
+                client,
+                f"{base_url}/v1/sessions/{session_id}/messages",
+                auth,
+                message=message,
+            )
+            thread_id = start.get("thread_id", "")
+            if interrupt is not None:
+                rounds: list[dict[str, Any]] = []
+                current_interrupt = interrupt
+                last_payload = _interrupt_payload(interrupt)
+                round_no = 0
+                # A resume turn may itself trigger another write/HITL; keep
+                # answering until the graph stops asking or max_rounds is hit.
+                while (
+                    done.get("status") == "awaiting_confirmation"
+                    and current_interrupt is not None
+                    and round_no < max_rounds
+                ):
+                    decision = decisions[min(round_no, len(decisions) - 1)]
+                    if decision == "defer":
+                        break
+                    if hitl_delay_s:
+                        time.sleep(hitl_delay_s)
+                    answer = (
+                        "取消"
+                        if decision == "reject"
+                        else confirmations[min(round_no, len(confirmations) - 1)]
+                    )
+                    resume_start, done, next_interrupt = _turn(
+                        client,
+                        f"{base_url}/v1/sessions/{session_id}/resume",
+                        auth,
+                        resume=answer,
+                    )
+                    thread_id = resume_start.get("thread_id") or thread_id
+                    rounds.append(
+                        {
+                            "round": round_no + 1,
+                            "decision": decision,
+                            "state": (
+                                "awaiting_confirmation"
+                                if next_interrupt is not None
+                                else (
+                                    "cancelled"
+                                    if decision == "reject"
+                                    else "approved"
+                                )
+                            ),
+                            "payload": last_payload,
+                        }
+                    )
+                    current_interrupt = next_interrupt
+                    if next_interrupt is not None:
+                        last_payload = _interrupt_payload(next_interrupt)
+                    round_no += 1
 
-            if current_interrupt is not None:
-                state = "awaiting_confirmation"
-                payload = last_payload
-            elif rounds:
-                state = rounds[-1]["state"]
-                payload = rounds[-1]["payload"]
-            else:
-                state = "awaiting_confirmation"
-                payload = last_payload
-            hitl = {"state": state, "payload": payload, "rounds": rounds}
+                if current_interrupt is not None:
+                    state = "awaiting_confirmation"
+                    payload = last_payload
+                elif rounds:
+                    state = rounds[-1]["state"]
+                    payload = rounds[-1]["payload"]
+                else:
+                    state = "awaiting_confirmation"
+                    payload = last_payload
+                hitl = {"state": state, "payload": payload, "rounds": rounds}
+            if hitl is not None and hitl.get("state") == "awaiting_confirmation":
+                # Keep pending HITL sessions so a human (or `xie-eval
+                # reconcile`) can resume them after the run.
+                keep_session = True
+        finally:
+            # act-agent caps active sessions per tenant (default 50) and eval
+            # runs create one session per sample.  Clean up finished sessions
+            # so repeated runs don't exhaust the quota with HTTP 429.
+            if session_id and not keep_session:
+                try:
+                    client.delete(
+                        f"{base_url}/v1/sessions/{session_id}", headers=plain_auth
+                    )
+                except httpx.HTTPError:
+                    pass
 
     payload = {
         "session_id": session_id,
