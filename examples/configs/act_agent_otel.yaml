@@ -19,7 +19,7 @@ agent_harness:
       auto_start: true
     correlation:
       mode: attribute
-      sample_id_attribute: xie_eval.sample_id
+      trial_id_attribute: xie_eval.trial_id
       fallback_attributes:
         - session_id
         - thread_id

@@ -19,7 +19,7 @@ def _samples(count: int) -> list[Task]:
 
 def test_split_tasks_round_robin() -> None:
     shards = split_tasks(_samples(5), 3)
-    assert [[sample.id for sample in shard] for shard in shards] == [
+    assert [[task.id for task in shard] for shard in shards] == [
         ["0", "3"],
         ["1", "4"],
         ["2"],

@@ -35,7 +35,7 @@ class ScheduledHarness(AgentHarness):
         queue = self.outputs.get(task.id) or ["ok"]
         output = queue.pop(0) if queue else "ok"
         return AgentRunResult(
-            sample_id=task.id,
+            trial_id=task.id,
             output=output,
             status="success",
             trace=Transcript(final_answer=output),

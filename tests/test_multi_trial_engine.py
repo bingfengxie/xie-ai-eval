@@ -39,7 +39,7 @@ class ScriptedHarness(AgentHarness):
                 await asyncio.sleep(self.delay)
             output = self.outputs.pop(0) if self.outputs else "ok"
             return AgentRunResult(
-                sample_id=task.id,
+                trial_id=task.id,
                 output=output,
                 status="success",
                 trace=Transcript(final_answer=output),
@@ -150,3 +150,39 @@ async def test_progress_callback_reports_trial_identity() -> None:
     )
     await engine.run([Task(id="t1", input="q", expected="ok")])
     assert events == [(1, 2, "t1#trial-1"), (2, 2, "t1#trial-2")]
+
+
+async def test_engine_binds_trial_context_for_each_trial() -> None:
+    from com.ai.eval.agent_harness.base import AgentHarness, current_trial
+    from com.ai.eval.domain import AgentRunResult, Transcript
+
+    class ContextHarness(AgentHarness):
+        def __init__(self):
+            self.config = None
+            self.name = "context"
+            self.seen: list[tuple[int, str]] = []
+
+        async def run(self, task: Task) -> AgentRunResult:
+            context = current_trial()
+            assert context is not None
+            self.seen.append((context.trial_index, context.trial_id))
+            return AgentRunResult(
+                trial_id=context.trial_id,
+                output=context.trial_id,
+                status="success",
+                trace=Transcript(final_answer=context.trial_id),
+            )
+
+    harness = ContextHarness()
+    results = await _engine(harness, trials=2).run(
+        [Task(id="t1", input="q", expected="t1#trial-1")]
+    )
+    assert sorted(harness.seen) == [(1, "t1#trial-1"), (2, "t1#trial-2")]
+    assert sorted(result.agent_harness.output for result in results) == [
+        "t1#trial-1",
+        "t1#trial-2",
+    ]
+    assert [result.agent_harness.trial_id for result in results] == [
+        "t1#trial-1",
+        "t1#trial-2",
+    ]

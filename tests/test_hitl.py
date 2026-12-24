@@ -57,6 +57,12 @@ def _delete_traces(store: PostgresStore, *trace_ids: str) -> None:
         )
 
 
+def _effective_trial_id(trial_id: str) -> str:
+    from com.ai.eval.domain import make_trial_id
+
+    return trial_id if "#trial-" in trial_id else make_trial_id(trial_id, 1)
+
+
 def _span(
     trace_id: str,
     span_id: str,
@@ -84,7 +90,7 @@ def _span(
 
 
 def _save_hitl_preview(
-    store: PostgresStore, trace_id: str, sample_id: str
+    store: PostgresStore, trace_id: str, trial_id: str
 ) -> None:
     message = (
         "GraphInterrupt((Interrupt(value={'type': 'confirmation', "
@@ -100,7 +106,7 @@ def _save_hitl_preview(
         ),
         "langsmith.metadata.session_id": "sess-1",
         "langsmith.metadata.thread_id": "thread-1",
-        "xie_eval.sample_id": sample_id,
+        "xie_eval.trial_id": _effective_trial_id(trial_id),
     }
     store.save_otel_spans(
         [
@@ -108,7 +114,7 @@ def _save_hitl_preview(
                 trace_id,
                 "root-preview",
                 "POST /v1/sessions/{session_id}/messages",
-                attributes={"xie_eval.sample_id": sample_id},
+                attributes={"xie_eval.trial_id": _effective_trial_id(trial_id)},
             ),
             _span(
                 trace_id,
@@ -135,7 +141,7 @@ def _save_hitl_preview(
 def _save_resume(
     store: PostgresStore,
     trace_id: str,
-    sample_id: str,
+    trial_id: str,
     *,
     answer: str,
     verdict: str,
@@ -144,7 +150,7 @@ def _save_resume(
         "langsmith.metadata.session_id": "sess-1",
         "langsmith.metadata.thread_id": "thread-1",
         "langsmith.metadata.hitl_verdict": verdict,
-        "xie_eval.sample_id": sample_id,
+        "xie_eval.trial_id": _effective_trial_id(trial_id),
     }
     store.save_otel_spans(
         [
@@ -152,7 +158,7 @@ def _save_resume(
                 trace_id,
                 "root-resume",
                 "POST /v1/sessions/{session_id}/resume",
-                attributes={"xie_eval.sample_id": sample_id},
+                attributes={"xie_eval.trial_id": _effective_trial_id(trial_id)},
             ),
             _span(
                 trace_id,
@@ -173,7 +179,7 @@ def _save_resume(
                     "gen_ai.completion": json.dumps(
                         {"messages": [{"type": "ai", "content": answer}]}
                     ),
-                    "xie_eval.sample_id": sample_id,
+                    "xie_eval.trial_id": _effective_trial_id(trial_id),
                 },
             ),
         ]
@@ -220,14 +226,14 @@ async def test_hitl_preview_returns_pending_not_error(
     store: PostgresStore,
 ) -> None:
     trace_id = _trace_id()
-    sample_id = _unique("s")
+    trial_id = _unique("s")
     run_id = _unique("run")
     try:
-        _save_hitl_preview(store, trace_id, sample_id)
+        _save_hitl_preview(store, trace_id, trial_id)
         target = build_agent_harness(_collector_config(), store=store)
         target.run_id = run_id
         try:
-            result = await target.run(Task(id=sample_id, input="删除活动"))
+            result = await target.run(Task(id=trial_id, input="删除活动"))
         finally:
             target.close()
 
@@ -250,7 +256,7 @@ async def test_hitl_driver_approved_waits_for_resume(
 ) -> None:
     preview_id = _trace_id()
     resume_id = _trace_id()
-    sample_id = _unique("s")
+    trial_id = _unique("s")
     run_id = _unique("run")
     try:
         target = build_agent_harness(
@@ -259,15 +265,15 @@ async def test_hitl_driver_approved_waits_for_resume(
         )
         target.run_id = run_id
         task = asyncio.create_task(
-            target.run(Task(id=sample_id, input="删除活动"))
+            target.run(Task(id=trial_id, input="删除活动"))
         )
         await asyncio.sleep(0.05)
-        _save_hitl_preview(store, preview_id, sample_id)
+        _save_hitl_preview(store, preview_id, trial_id)
         await asyncio.sleep(0.05)
         _save_resume(
             store,
             resume_id,
-            sample_id,
+            trial_id,
             answer="已删除活动 7",
             verdict="confirm",
         )
@@ -294,7 +300,7 @@ async def test_hitl_cancelled_resume_is_evaluated(
 ) -> None:
     preview_id = _trace_id()
     resume_id = _trace_id()
-    sample_id = _unique("s")
+    trial_id = _unique("s")
     run_id = _unique("run")
     try:
         target = build_agent_harness(
@@ -303,15 +309,15 @@ async def test_hitl_cancelled_resume_is_evaluated(
         )
         target.run_id = run_id
         task = asyncio.create_task(
-            target.run(Task(id=sample_id, input="删除活动"))
+            target.run(Task(id=trial_id, input="删除活动"))
         )
         await asyncio.sleep(0.05)
-        _save_hitl_preview(store, preview_id, sample_id)
+        _save_hitl_preview(store, preview_id, trial_id)
         await asyncio.sleep(0.05)
         _save_resume(
             store,
             resume_id,
-            sample_id,
+            trial_id,
             answer="用户未确认，本次写操作已取消",
             verdict="cancel",
         )
@@ -334,7 +340,7 @@ async def test_reconcile_attaches_late_resume_trace(
     store: PostgresStore,
 ) -> None:
     run_id = _unique("run")
-    sample_id = _unique("s")
+    trial_id = _unique("s")
     preview_id = _trace_id()
     resume_id = _trace_id()
     config = EvaluationSuiteConfig(
@@ -347,11 +353,11 @@ async def test_reconcile_attaches_late_resume_trace(
             )
         ],
     )
-    sample = Task(id=sample_id, input="删除活动", expected=["已删除"])
+    sample = Task(id=trial_id, input="删除活动", expected=["已删除"])
     pending = TrialResult(
         task=sample,
         agent_harness=AgentRunResult(
-            sample_id=sample_id,
+            trial_id=trial_id,
             status="hitl_pending",
             trace=Transcript(trace_id=preview_id),
             hitl=HitlInfo(
@@ -380,16 +386,16 @@ async def test_reconcile_attaches_late_resume_trace(
         row = store._conn.execute(
             "SELECT hitl_state, preview_trace_id FROM trials "
             "WHERE run_id = %s AND task_id = %s AND trial_index = 1",
-            (run_id, sample_id),
+            (run_id, trial_id),
         ).fetchone()
         assert row["hitl_state"] == "awaiting_confirmation"
         assert row["preview_trace_id"] == preview_id
 
-        _save_hitl_preview(store, preview_id, sample_id)
+        _save_hitl_preview(store, preview_id, trial_id)
         _save_resume(
             store,
             resume_id,
-            sample_id,
+            trial_id,
             answer="已删除活动 7",
             verdict="confirm",
         )
@@ -409,7 +415,7 @@ async def test_reconcile_attaches_late_resume_trace(
             "SELECT seq, state, preview_trace_id, final_trace_id "
             "FROM trial_hitl WHERE run_id = %s AND task_id = %s AND trial_index = 1 "
             "ORDER BY seq",
-            (run_id, sample_id),
+            (run_id, trial_id),
         ).fetchall()
         assert len(hitl_rows) == 1
         assert hitl_rows[0]["preview_trace_id"] == preview_id
@@ -418,7 +424,7 @@ async def test_reconcile_attaches_late_resume_trace(
         row = store._conn.execute(
             "SELECT hitl_state, final_trace_id FROM trials "
             "WHERE run_id = %s AND task_id = %s AND trial_index = 1",
-            (run_id, sample_id),
+            (run_id, trial_id),
         ).fetchone()
         assert row["hitl_state"] == "approved"
         assert row["final_trace_id"] == resume_id
@@ -450,7 +456,7 @@ def _hitl_span(
         ),
         "langsmith.metadata.session_id": "sess-chain",
         "langsmith.metadata.thread_id": "thread-chain",
-        "xie_eval.sample_id": "s-chain",
+        "xie_eval.trial_id": "s-chain",
     }
     if verdict:
         attrs["langsmith.metadata.hitl_verdict"] = verdict
@@ -584,7 +590,7 @@ async def test_reconcile_backfills_preview_for_approved(
     store: PostgresStore,
 ) -> None:
     run_id = _unique("run")
-    sample_id = _unique("s")
+    trial_id = _unique("s")
     preview_id = _trace_id()
     resume_id = _trace_id()
     config = EvaluationSuiteConfig(
@@ -593,11 +599,11 @@ async def test_reconcile_backfills_preview_for_approved(
         agent_harness=_collector_config(),
         graders=[GraderConfig(type="contains", name="answer")],
     )
-    sample = Task(id=sample_id, input="删除活动", expected=["已删除"])
+    sample = Task(id=trial_id, input="删除活动", expected=["已删除"])
     approved = TrialResult(
         task=sample,
         agent_harness=AgentRunResult(
-            sample_id=sample_id,
+            trial_id=trial_id,
             status="success",
             output="已删除活动 7",
             hitl=HitlInfo(
@@ -620,11 +626,11 @@ async def test_reconcile_backfills_preview_for_approved(
     )
     try:
         store.save_run(run, [approved])
-        _save_hitl_preview(store, preview_id, sample_id)
+        _save_hitl_preview(store, preview_id, trial_id)
         _save_resume(
             store,
             resume_id,
-            sample_id,
+            trial_id,
             answer="已删除活动 7",
             verdict="confirm",
         )
@@ -644,7 +650,7 @@ async def test_reconcile_backfills_preview_for_approved(
 
 async def test_reconcile_expires_stale_pending(store: PostgresStore) -> None:
     run_id = _unique("run")
-    sample_id = _unique("s")
+    trial_id = _unique("s")
     preview_id = _trace_id()
     config = EvaluationSuiteConfig(
         name="hitl-expire",
@@ -652,11 +658,11 @@ async def test_reconcile_expires_stale_pending(store: PostgresStore) -> None:
         agent_harness=_collector_config(expire_after_s=1.0),
         graders=[GraderConfig(type="contains", name="answer")],
     )
-    sample = Task(id=sample_id, input="删除活动", expected=["取消"])
+    sample = Task(id=trial_id, input="删除活动", expected=["取消"])
     pending = TrialResult(
         task=sample,
         agent_harness=AgentRunResult(
-            sample_id=sample_id,
+            trial_id=trial_id,
             status="hitl_pending",
             trace=Transcript(trace_id=preview_id),
             hitl=HitlInfo(
@@ -692,7 +698,7 @@ async def test_reconcile_expires_stale_pending(store: PostgresStore) -> None:
 async def test_cancelled_result_is_evaluated_by_expectation() -> None:
     sample = Task(id="s-cancel", input="删除活动", expected=["取消"])
     result = AgentRunResult(
-        sample_id=sample.id,
+        trial_id=sample.id,
         status="hitl_cancelled",
         output="用户未确认，本次写操作已取消",
         hitl=HitlInfo(state="cancelled"),
@@ -705,10 +711,10 @@ async def test_cancelled_result_is_evaluated_by_expectation() -> None:
     assert metrics[0].score == 1.0
 
 
-def _result(sample_id: str, *, status: str, passed: bool) -> TrialResult:
+def _result(trial_id: str, *, status: str, passed: bool) -> TrialResult:
     return TrialResult(
-        task=Task(id=sample_id, input="q"),
-        agent_harness=AgentRunResult(sample_id=sample_id, status=status),  # type: ignore[arg-type]
+        task=Task(id=trial_id, input="q"),
+        agent_harness=AgentRunResult(trial_id=trial_id, status=status),  # type: ignore[arg-type]
         metrics=[],
         passed=passed,
     )

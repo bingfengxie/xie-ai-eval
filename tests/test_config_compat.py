@@ -186,6 +186,10 @@ budget: {per_trial_timeout_s: 10, per_sample_timeout_s: 20}
 
 def test_example_configs_use_canonical_terms() -> None:
     config_root = Path(__file__).resolve().parents[1] / "examples" / "configs"
+    from com.ai.eval.config import OtelCorrelationConfig
+
+    correlation = OtelCorrelationConfig()
+    assert correlation.trial_id_attribute == "xie_eval.trial_id"
     for path in sorted(config_root.glob("*.yaml")):
         config = load_suite_config(path)
         assert isinstance(config, EvaluationSuiteConfig)

@@ -30,7 +30,7 @@ from com.ai.eval.reporting import (
 
 
 def _result(
-    sample_id: str,
+    trial_id: str,
     passed: bool,
     *,
     output: str | None = None,
@@ -48,10 +48,10 @@ def _result(
     )
     return TrialResult(
         task=Task(
-            id=sample_id, input=f"input-{sample_id}", expected="expected"
+            id=trial_id, input=f"input-{trial_id}", expected="expected"
         ),
         agent_harness=AgentRunResult(
-            sample_id=sample_id,
+            trial_id=trial_id,
             output=output
             if output is not None
             else ("expected" if passed else "wrong"),
@@ -190,8 +190,8 @@ def test_compare_runs_classifies_changes() -> None:
     assert comparison["summary"]["improved_count"] == 1
     assert comparison["summary"]["added_count"] == 1
     assert comparison["summary"]["removed_count"] == 1
-    assert comparison["regressed"][0]["sample_id"] == "s1"
-    assert comparison["improved"][0]["sample_id"] == "s2"
+    assert comparison["regressed"][0]["trial_id"] == "s1"
+    assert comparison["improved"][0]["trial_id"] == "s2"
     assert comparison["metrics"][0]["pass_rate_delta"] == pytest.approx(1 / 3)
     assert comparison["summary"]["verdict"] == "neutral"
 
@@ -224,7 +224,7 @@ def test_compare_metric_deltas() -> None:
     assert metric["candidate_pass_rate"] == 0.5
     assert metric["pass_rate_delta"] == -0.5
     assert metric["mean_score_delta"] == -0.65
-    assert comparison["regressed"][0]["sample_id"] == "s2"
+    assert comparison["regressed"][0]["trial_id"] == "s2"
 
 
 def test_markdown_handles_no_failures() -> None:

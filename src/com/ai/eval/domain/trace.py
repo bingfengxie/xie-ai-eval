@@ -50,7 +50,7 @@ class TranscriptStep(BaseModel):
 
 
 class Transcript(BaseModel):
-    """Full execution trace for one sample run of one Agent.
+    """Full execution trace for one Trial of one Agent.
 
     Spans arrive either from an OpenTelemetry collector or from an HTTP Agent
     response that returned intermediate steps.  This model converts them into
@@ -58,7 +58,7 @@ class Transcript(BaseModel):
     """
 
     run_id: str = ""
-    sample_id: str = ""
+    trial_id: str = ""
     agent_name: str = ""
     trace_id: str = ""
     steps: list[TranscriptStep] = Field(default_factory=list)
@@ -126,7 +126,7 @@ class Transcript(BaseModel):
         spans: list[dict[str, Any]],
         *,
         run_id: str = "",
-        sample_id: str = "",
+        trial_id: str = "",
         agent_name: str = "",
     ) -> Transcript:
         """Build a Transcript from raw OTel span dicts.
@@ -138,7 +138,7 @@ class Transcript(BaseModel):
         """
         trace = cls(
             run_id=run_id,
-            sample_id=sample_id,
+            trial_id=trial_id,
             agent_name=agent_name,
             trace_id=trace_id,
             raw_spans=spans,
@@ -204,7 +204,7 @@ class Transcript(BaseModel):
         steps_path: str | None = None,
         step_mapping: dict[str, Any] | None = None,
         run_id: str = "",
-        sample_id: str = "",
+        trial_id: str = "",
         agent_name: str = "",
     ) -> Transcript:
         """Build a Transcript from an HTTP Agent response (e.g. Coze, Dify).
@@ -216,7 +216,7 @@ class Transcript(BaseModel):
         """
         trace = cls(
             run_id=run_id,
-            sample_id=sample_id,
+            trial_id=trial_id,
             agent_name=agent_name,
             trace_id=trace_id,
             raw_spans=[],
@@ -480,9 +480,9 @@ def _jsonpath_get(obj: Any, path: str) -> Any:
 
 
 class AgentRunResult(BaseModel):
-    """Outcome of running one sample through the system under test."""
+    """Outcome of running one Trial through the system under test."""
 
-    sample_id: str
+    trial_id: str
     output: str = ""
     trace: Transcript = Field(default_factory=Transcript)
     status: SampleStatus = "success"

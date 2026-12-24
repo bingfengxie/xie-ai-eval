@@ -94,7 +94,7 @@ def test_decode_protobuf_payload() -> None:
         "a" * 32,
         attributes={
             "openinference.span.kind": "TOOL",
-            "xie_eval.sample_id": "s-1",
+            "xie_eval.trial_id": "s-1",
         },
     )
     spans = decode_otlp(body, "application/x-protobuf")
@@ -131,7 +131,7 @@ def test_decode_otlp_json_payload() -> None:
                                         "value": {"stringValue": "tool"},
                                     },
                                     {
-                                        "key": "xie_eval.sample_id",
+                                        "key": "xie_eval.trial_id",
                                         "value": {"stringValue": "s-1"},
                                     },
                                 ],
@@ -160,7 +160,7 @@ def test_receiver_persists_protobuf_and_queries(store: PostgresStore) -> None:
                 trace_id,
                 attributes={
                     "openinference.span.kind": "TOOL",
-                    "xie_eval.sample_id": "s-1",
+                    "xie_eval.trial_id": "s-1",
                 },
             ),
             headers={"Content-Type": "application/x-protobuf"},
@@ -261,7 +261,7 @@ def test_receiver_stop_does_not_wait_for_idle_keep_alive(store: PostgresStore) -
         response = client.post(
             f"{receiver.base_url}/v1/traces",
             content=_protobuf_request(
-                trace_id, attributes={"xie_eval.sample_id": "keep-alive"}
+                trace_id, attributes={"xie_eval.trial_id": "keep-alive"}
             ),
             headers={"Content-Type": "application/x-protobuf"},
         )
@@ -307,16 +307,19 @@ def _save_trace(
     store: PostgresStore,
     trace_id: str,
     *,
-    sample_id: str,
+    trial_id: str,
     status_code: int = 1,
-    include_sample_id: bool = True,
+    include_trial_id: bool = True,
     session_id: str | None = None,
 ) -> None:
+    from com.ai.eval.domain import make_trial_id
+
+    effective_trial_id = make_trial_id(trial_id, 1) if "#trial-" not in trial_id else trial_id
     root_attributes: dict = {
-        "langsmith.metadata.session_id": session_id or f"session-{sample_id}",
+        "langsmith.metadata.session_id": session_id or f"session-{trial_id}",
     }
-    if include_sample_id:
-        root_attributes["xie_eval.sample_id"] = sample_id
+    if include_trial_id:
+        root_attributes["xie_eval.trial_id"] = effective_trial_id
     tool_attributes: dict = {
         "openinference.span.kind": "TOOL",
         "langsmith.span.kind": "tool",
@@ -331,8 +334,8 @@ def _save_trace(
             {"messages": [{"type": "ai", "content": "已创建活动 中秋节16"}]}
         ),
     }
-    if include_sample_id:
-        tool_attributes["xie_eval.sample_id"] = sample_id
+    if include_trial_id:
+        tool_attributes["xie_eval.trial_id"] = effective_trial_id
     store.save_otel_spans(
         [
             {
@@ -374,14 +377,14 @@ def _save_trace(
 
 async def test_collector_target_correlates_and_converts_trace(store: PostgresStore) -> None:
     trace_id = _trace_id()
-    sample_id = _unique("s")
+    trial_id = _unique("s")
     run_id = _unique("run")
     try:
-        _save_trace(store, trace_id, sample_id=sample_id)
+        _save_trace(store, trace_id, trial_id=trial_id)
         target = build_agent_harness(_collector_config(), store=store)
         target.run_id = run_id
         try:
-            result = await target.run(Task(id=sample_id, input="新建活动"))
+            result = await target.run(Task(id=trial_id, input="新建活动"))
         finally:
             target.close()
 
@@ -394,21 +397,21 @@ async def test_collector_target_correlates_and_converts_trace(store: PostgresSto
         trace = store.get_otel_trace(trace_id)
         assert trace is not None
         assert trace["claimed_by_run"] == run_id
-        assert trace["claimed_sample_id"] == sample_id
+        assert trace["claimed_trial_id"] == f"{trial_id}#trial-1"
     finally:
         _delete_traces(store, trace_id)
 
 
 async def test_collector_waits_for_ok_trace_when_error_trace_arrives_first(store: PostgresStore) -> None:
     trace_id = _trace_id()
-    sample_id = _unique("s")
+    trial_id = _unique("s")
     run_id = _unique("run")
     try:
-        _save_trace(store, trace_id, sample_id=sample_id, status_code=2)
+        _save_trace(store, trace_id, trial_id=trial_id, status_code=2)
         target = build_agent_harness(_collector_config(), store=store)
         target.run_id = run_id
         try:
-            result = await target.run(Task(id=sample_id, input="新建活动"))
+            result = await target.run(Task(id=trial_id, input="新建活动"))
         finally:
             target.close()
         assert result.status == "timeout"
@@ -420,17 +423,17 @@ async def test_collector_waits_for_ok_trace_when_error_trace_arrives_first(store
 async def test_collector_switches_to_ok_trace_when_it_arrives(store: PostgresStore) -> None:
     error_trace_id = _trace_id()
     ok_trace_id = _trace_id()
-    sample_id = _unique("s")
+    trial_id = _unique("s")
     run_id = _unique("run")
     try:
-        _save_trace(store, error_trace_id, sample_id=sample_id, status_code=2)
+        _save_trace(store, error_trace_id, trial_id=trial_id, status_code=2)
         target = build_agent_harness(_collector_config(), store=store)
         target.run_id = run_id
         task = asyncio.create_task(
-            target.run(Task(id=sample_id, input="新建活动"))
+            target.run(Task(id=trial_id, input="新建活动"))
         )
         await asyncio.sleep(0.05)
-        _save_trace(store, ok_trace_id, sample_id=sample_id)
+        _save_trace(store, ok_trace_id, trial_id=trial_id)
         try:
             result = await task
         finally:
@@ -451,19 +454,19 @@ async def test_collector_settles_before_claiming_preview_trace(store: PostgresSt
 
     preview_id = _trace_id()
     final_id = _trace_id()
-    sample_id = _unique("s")
+    trial_id = _unique("s")
     run_id = _unique("run")
     try:
-        _save_trace(store, preview_id, sample_id=sample_id)
+        _save_trace(store, preview_id, trial_id=trial_id)
         target = build_agent_harness(
             _collector_config(settle_s=0.4, wait_timeout_s=5.0), store=store
         )
         target.run_id = run_id
         task = asyncio.create_task(
-            target.run(Task(id=sample_id, input="新建活动"))
+            target.run(Task(id=trial_id, input="新建活动"))
         )
         await asyncio.sleep(0.1)
-        _save_trace(store, final_id, sample_id=sample_id)
+        _save_trace(store, final_id, trial_id=trial_id)
         try:
             result = await task
         finally:
@@ -477,21 +480,21 @@ async def test_collector_settles_before_claiming_preview_trace(store: PostgresSt
         _delete_traces(store, preview_id, final_id)
 
 
-async def test_collector_prefers_exact_sample_id_over_session_fallback(store: PostgresStore) -> None:
+async def test_collector_prefers_exact_trial_id_over_session_fallback(store: PostgresStore) -> None:
     primary_id = _trace_id()
     fallback_id = _trace_id()
-    sample_id = _unique("s")
-    other_sample_id = _unique("s-other")
+    trial_id = _unique("s")
+    other_trial_id = _unique("s-other")
     session_id = _unique("sess")
     run_id = _unique("run")
     try:
-        _save_trace(store, primary_id, sample_id=sample_id, session_id=session_id)
+        _save_trace(store, primary_id, trial_id=trial_id, session_id=session_id)
         # More recent trace that only carries session_id must not win.
         _save_trace(
             store,
             fallback_id,
-            sample_id=other_sample_id,
-            include_sample_id=False,
+            trial_id=other_trial_id,
+            include_trial_id=False,
             session_id=session_id,
         )
         target = build_agent_harness(_collector_config(fallback_after_s=0), store=store)
@@ -499,7 +502,7 @@ async def test_collector_prefers_exact_sample_id_over_session_fallback(store: Po
         try:
             result = await target.run(
                 Task(
-                    id=sample_id, input="新建活动", metadata={"session_id": session_id}
+                    id=trial_id, input="新建活动", metadata={"session_id": session_id}
                 )
             )
         finally:
@@ -514,16 +517,16 @@ async def test_collector_prefers_exact_sample_id_over_session_fallback(store: Po
 
 async def test_collector_falls_back_to_session_id(store: PostgresStore) -> None:
     trace_id = _trace_id()
-    sample_id = _unique("s")
-    other_sample_id = _unique("s-other")
+    trial_id = _unique("s")
+    other_trial_id = _unique("s-other")
     session_id = _unique("sess")
     run_id = _unique("run")
     try:
         _save_trace(
             store,
             trace_id,
-            sample_id=other_sample_id,
-            include_sample_id=False,
+            trial_id=other_trial_id,
+            include_trial_id=False,
             session_id=session_id,
         )
         target = build_agent_harness(_collector_config(fallback_after_s=0), store=store)
@@ -531,7 +534,7 @@ async def test_collector_falls_back_to_session_id(store: PostgresStore) -> None:
         try:
             result = await target.run(
                 Task(
-                    id=sample_id, input="新建活动", metadata={"session_id": session_id}
+                    id=trial_id, input="新建活动", metadata={"session_id": session_id}
                 )
             )
         finally:
@@ -545,18 +548,18 @@ async def test_collector_falls_back_to_session_id(store: PostgresStore) -> None:
 
 async def test_collector_uses_explicit_trace_id(store: PostgresStore) -> None:
     trace_id = _trace_id()
-    sample_id = _unique("s")
-    other_sample_id = _unique("s-other")
+    trial_id = _unique("s")
+    other_trial_id = _unique("s-other")
     run_id = _unique("run")
     try:
-        _save_trace(store, trace_id, sample_id=other_sample_id)
+        _save_trace(store, trace_id, trial_id=other_trial_id)
         cfg = _collector_config()
         target = build_agent_harness(cfg, store=store)
         target.run_id = run_id
         try:
             result = await target.run(
                 Task(
-                    id=sample_id, input="新建活动", metadata={"trace_id": trace_id}
+                    id=trial_id, input="新建活动", metadata={"trace_id": trace_id}
                 )
             )
         finally:
@@ -570,7 +573,7 @@ async def test_collector_uses_explicit_trace_id(store: PostgresStore) -> None:
 async def test_collector_fails_fast_when_agent_command_exits_nonzero(
     store: PostgresStore,
 ) -> None:
-    sample_id = _unique("s")
+    trial_id = _unique("s")
     run_id = _unique("run")
     command = [
         sys.executable,
@@ -583,7 +586,7 @@ async def test_collector_fails_fast_when_agent_command_exits_nonzero(
     target.run_id = run_id
     started = time.monotonic()
     try:
-        result = await target.run(Task(id=sample_id, input="新建活动"))
+        result = await target.run(Task(id=trial_id, input="新建活动"))
     finally:
         target.close()
 

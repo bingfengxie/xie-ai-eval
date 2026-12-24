@@ -20,10 +20,10 @@ def _unique(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex}"
 
 
-def _sample_result(sample_id: str = "s1", passed: bool = True) -> TrialResult:
-    sample = Task(id=sample_id, input="q", expected="a", metadata={"tag": "x"})
+def _sample_result(trial_id: str = "s1", passed: bool = True) -> TrialResult:
+    sample = Task(id=trial_id, input="q", expected="a", metadata={"tag": "x"})
     target = AgentRunResult(
-        sample_id=sample_id,
+        trial_id=trial_id,
         output="a" if passed else "b",
         total_tokens=12,
         cost_usd=0.001,
@@ -243,16 +243,16 @@ def test_schema_migration_clears_legacy_tables_and_preserves_runs(store: Postgre
         store.upsert_run(run)
         with store._lock, store._conn.transaction():
             store._conn.execute(
-                "CREATE TABLE IF NOT EXISTS samples (sample_id TEXT PRIMARY KEY)"
+                "CREATE TABLE IF NOT EXISTS samples (trial_id TEXT PRIMARY KEY)"
             )
             store._conn.execute(
-                "CREATE TABLE IF NOT EXISTS sample_hitl (sample_id TEXT)"
+                "CREATE TABLE IF NOT EXISTS sample_hitl (trial_id TEXT)"
             )
             store._conn.execute(
-                "CREATE TABLE IF NOT EXISTS sample_metrics (sample_id TEXT)"
+                "CREATE TABLE IF NOT EXISTS sample_metrics (trial_id TEXT)"
             )
             store._conn.execute(
-                "INSERT INTO samples (sample_id) VALUES ('legacy-row') "
+                "INSERT INTO samples (trial_id) VALUES ('legacy-row') "
                 "ON CONFLICT DO NOTHING"
             )
         with PostgresStore(store.dsn) as migrated:

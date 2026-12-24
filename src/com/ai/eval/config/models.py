@@ -92,13 +92,14 @@ class HitlConfig(_StrictModel):
 
 
 class OtelCorrelationConfig(_StrictModel):
-    """How incoming traces are matched to evaluation samples.
+    """How incoming traces are matched to evaluation Trials.
 
     Correlation is intentionally two-phase:
 
-    1. **Primary** — exact match on ``sample_id_attribute`` (default
-       ``xie_eval.sample_id``) against ``task.id``.  act-agent maps the
-       ``X-Xie-Eval-Sample-Id`` request header to this span attribute.
+    1. **Primary** — exact match on ``trial_id_attribute`` (default
+       ``xie_eval.trial_id``) against the Trial id
+       (``{task_id}#trial-{trial_index}``).  act-agent maps the
+       ``X-Xie-Eval-Trial-Id`` request header to this span attribute.
     2. **Fallback** — after ``fallback_after_s`` seconds without a primary
        trace, match ``fallback_attributes`` (session / thread / request ids)
        against task metadata or the agent command's JSON stdout.
@@ -108,7 +109,7 @@ class OtelCorrelationConfig(_StrictModel):
     """
 
     mode: Literal["attribute", "claim"] = "attribute"
-    sample_id_attribute: str = "xie_eval.sample_id"
+    trial_id_attribute: str = "xie_eval.trial_id"
     fallback_attributes: list[str] = Field(
         default_factory=lambda: [
             "session_id",

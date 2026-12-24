@@ -38,7 +38,7 @@ from ..hitl import (
     span_attr,
 )
 from ..logging_setup import set_trace_id
-from .base import AgentHarness
+from .base import AgentHarness, current_trial_id, current_trial_index
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +104,7 @@ class OtelAgentHarness(AgentHarness):
     Collector mode additionally accepts:
 
     - ``receiver`` : host/port/paths/auth/auto_start settings
-    - ``correlation`` : how traces map to samples
+    - ``correlation`` : how traces map to trials
     - ``agent_command`` / ``agent_cwd`` / ``agent_env`` : optional trigger
     - ``wait_timeout_s`` / ``poll_interval_s``
 
@@ -132,8 +132,8 @@ class OtelAgentHarness(AgentHarness):
         receiver_cfg: dict[str, Any] = options.get("receiver") or {}
         correlation_cfg: dict[str, Any] = options.get("correlation") or {}
         self._receiver_cfg = receiver_cfg
-        self._sample_id_attribute = str(
-            correlation_cfg.get("sample_id_attribute") or "xie_eval.sample_id"
+        self._trial_id_attribute = str(
+            correlation_cfg.get("trial_id_attribute") or "xie_eval.trial_id"
         )
         self._fallback_attributes: list[str] = list(
             correlation_cfg.get("fallback_attributes")
@@ -202,10 +202,10 @@ class OtelAgentHarness(AgentHarness):
             except Exception as exc:  # noqa: BLE001
                 spans = self.buffer.drain()
                 trace = Transcript.from_otel_spans(
-                    trace_id, spans, run_id="", sample_id=task.id, agent_name=self.name
+                    trace_id, spans, run_id="", trial_id=current_trial_id(task), agent_name=self.name
                 )
                 return AgentRunResult(
-                    sample_id=task.id,
+                    trial_id=current_trial_id(task),
                     output=trace.final_answer or "",
                     trace=trace,
                     status="error",
@@ -214,10 +214,10 @@ class OtelAgentHarness(AgentHarness):
 
         spans = self.buffer.drain()
         trace = Transcript.from_otel_spans(
-            trace_id, spans, run_id="", sample_id=task.id, agent_name=self.name
+            trace_id, spans, run_id="", trial_id=current_trial_id(task), agent_name=self.name
         )
         return AgentRunResult(
-            sample_id=task.id,
+            trial_id=current_trial_id(task),
             output=trace.final_answer or "",
             trace=trace,
             latency_ms=sum(s.duration_ms for s in trace.steps),
@@ -235,7 +235,7 @@ class OtelAgentHarness(AgentHarness):
     async def _run_collector(self, task: Task) -> AgentRunResult:
         if self.store is None or not hasattr(self.store, "get_otel_trace"):
             return AgentRunResult(
-                sample_id=task.id,
+                trial_id=current_trial_id(task),
                 status="error",
                 error=(
                     "otel collector mode requires the platform PostgreSQL store; "
@@ -256,15 +256,15 @@ class OtelAgentHarness(AgentHarness):
         agent_error: str | None = None
         agent_finished_at: float | None = None
         logger.info(
-            "otlp collector waiting run_id=%s sample_id=%s service=%s "
-            "timeout_s=%.1f settle_s=%.1f sample_id_attribute=%s "
+            "otlp collector waiting run_id=%s trial_id=%s service=%s "
+            "timeout_s=%.1f settle_s=%.1f trial_id_attribute=%s "
             "fallback_attributes=%s wait_for_status=%s",
             self.run_id,
-            task.id,
+            current_trial_id(task),
             self.service_name or "-",
             self.wait_timeout_s,
             self._settle_s,
-            self._sample_id_attribute,
+            self._trial_id_attribute,
             ",".join(self._fallback_attributes) or "-",
             self._wait_for_status,
         )
@@ -274,9 +274,9 @@ class OtelAgentHarness(AgentHarness):
             except Exception as exc:
                 agent_error = f"{type(exc).__name__}: {exc}"
                 logger.exception(
-                    "agent command failed run_id=%s sample_id=%s error=%s",
+                    "agent command failed run_id=%s trial_id=%s error=%s",
                     self.run_id,
-                    task.id,
+                    current_trial_id(task),
                     agent_error,
                 )
             finally:
@@ -360,10 +360,10 @@ class OtelAgentHarness(AgentHarness):
                     if changed:
                         logger.info(
                             "otlp trace candidate found, waiting for quiet window "
-                            "run_id=%s sample_id=%s trace_id=%s root=%s spans=%s "
+                            "run_id=%s trial_id=%s trace_id=%s root=%s spans=%s "
                             "status=%s matched_by=%s settle_s=%.1f quiet_s=%.2f",
                             self.run_id,
-                            task.id,
+                            current_trial_id(task),
                             trace_id,
                             trace.get("root_span_name") or "-",
                             trace.get("span_count"),
@@ -378,9 +378,9 @@ class OtelAgentHarness(AgentHarness):
                     if claimed is None:
                         logger.warning(
                             "otlp trace candidate was claimed by another run "
-                            "run_id=%s sample_id=%s trace_id=%s",
+                            "run_id=%s trial_id=%s trace_id=%s",
                             self.run_id,
-                            task.id,
+                            current_trial_id(task),
                             trace_id,
                         )
                         trace = None
@@ -388,10 +388,10 @@ class OtelAgentHarness(AgentHarness):
                         claimed["_matched_by"] = trace.get("_matched_by")
                         trace = claimed
                         logger.info(
-                            "otlp trace settled and claimed run_id=%s sample_id=%s "
+                            "otlp trace settled and claimed run_id=%s trial_id=%s "
                             "trace_id=%s root=%s spans=%s status=%s quiet_s=%.2f",
                             self.run_id,
-                            task.id,
+                            current_trial_id(task),
                             trace_id,
                             trace.get("root_span_name") or "-",
                             trace.get("span_count"),
@@ -420,10 +420,10 @@ class OtelAgentHarness(AgentHarness):
                     )
                     set_trace_id(trace_id)
                     logger.info(
-                        "hitl preview detected run_id=%s sample_id=%s trace_id=%s "
+                        "hitl preview detected run_id=%s trial_id=%s trace_id=%s "
                         "tool_calls=%s driver_state=%s",
                         self.run_id,
-                        task.id,
+                        current_trial_id(task),
                         trace_id,
                         [call.get("name") for call in hitl_preview.tool_calls],
                         driver_hitl_state or "-",
@@ -433,10 +433,10 @@ class OtelAgentHarness(AgentHarness):
                         # event, so record the preview and let reconcile
                         # attach the later /resume trace.
                         logger.info(
-                            "hitl task left pending run_id=%s sample_id=%s "
+                            "hitl task left pending run_id=%s trial_id=%s "
                             "trace_id=%s",
                             self.run_id,
-                            task.id,
+                            current_trial_id(task),
                             trace_id,
                         )
                         chain = await self._load_hitl_chain(
@@ -457,10 +457,10 @@ class OtelAgentHarness(AgentHarness):
                     pending = None
                     pending_unacceptable_since = None
                     logger.info(
-                        "hitl waiting for resume trace run_id=%s sample_id=%s "
+                        "hitl waiting for resume trace run_id=%s trial_id=%s "
                         "preview_trace_id=%s deadline_s=%.1f",
                         self.run_id,
-                        task.id,
+                        current_trial_id(task),
                         trace_id,
                         deadline - now,
                     )
@@ -490,10 +490,10 @@ class OtelAgentHarness(AgentHarness):
                             )
                         trace["_hitl"] = hitl_preview
                         logger.info(
-                            "hitl final trace correlated run_id=%s sample_id=%s "
+                            "hitl final trace correlated run_id=%s trial_id=%s "
                             "preview_trace_id=%s final_trace_id=%s state=%s",
                             self.run_id,
-                            task.id,
+                            current_trial_id(task),
                             hitl_preview.preview_trace_id,
                             trace_id,
                             hitl_preview.state,
@@ -543,10 +543,10 @@ class OtelAgentHarness(AgentHarness):
                     ):
                         logger.error(
                             "matched trace became unacceptable and no later trace "
-                            "arrived run_id=%s sample_id=%s trace_id=%s status=%s "
+                            "arrived run_id=%s trial_id=%s trace_id=%s status=%s "
                             "waited_s=%.1f",
                             self.run_id,
-                            task.id,
+                            current_trial_id(task),
                             pending["trace_id"],
                             current.get("status"),
                             now - pending_unacceptable_since,
@@ -573,9 +573,9 @@ class OtelAgentHarness(AgentHarness):
             )
             logger.warning(
                 "hitl resume trace not received; keeping task pending "
-                "run_id=%s sample_id=%s preview_trace_id=%s state=%s reason=%s",
+                "run_id=%s trial_id=%s preview_trace_id=%s state=%s reason=%s",
                 self.run_id,
-                task.id,
+                current_trial_id(task),
                 hitl_preview.preview_trace_id,
                 hitl_preview.state,
                 hitl_preview.reason,
@@ -604,20 +604,20 @@ class OtelAgentHarness(AgentHarness):
                 else:
                     message = (
                         f"agent command exited with code {agent_returncode} "
-                        f"for task {task.id!r}: {agent_detail[-500:]}"
+                        f"for task {current_trial_id(task)!r}: {agent_detail[-500:]}"
                     )
                 logger.error(
                     "agent command failed, skipping trace wait run_id=%s "
-                    "sample_id=%s elapsed_s=%.1f returncode=%s error=%s stderr=%s",
+                    "trial_id=%s elapsed_s=%.1f returncode=%s error=%s stderr=%s",
                     self.run_id,
-                    task.id,
+                    current_trial_id(task),
                     elapsed,
                     agent_returncode,
                     agent_error or "-",
                     agent_detail[-500:] or "-",
                 )
                 return AgentRunResult(
-                    sample_id=task.id,
+                    trial_id=current_trial_id(task),
                     status="error",
                     error=message,
                     trace=Transcript(),
@@ -633,9 +633,9 @@ class OtelAgentHarness(AgentHarness):
             except Exception:
                 logger.exception(
                     "failed to inspect OTLP traces after correlation timeout "
-                    "run_id=%s sample_id=%s",
+                    "run_id=%s trial_id=%s",
                     self.run_id,
-                    task.id,
+                    current_trial_id(task),
                 )
             elapsed = asyncio.get_running_loop().time() - started_at
             if pending is not None:
@@ -657,11 +657,11 @@ class OtelAgentHarness(AgentHarness):
                 )
                 logger.error(
                     "otlp trace correlation timed out after candidate match "
-                    "run_id=%s sample_id=%s service=%s trace_id=%s root=%s "
+                    "run_id=%s trial_id=%s service=%s trace_id=%s root=%s "
                     "spans=%s status=%s settle_s=%.1f quiet_s=%.2f elapsed_s=%.1f "
                     "matched_by=%s agent_error=%s",
                     self.run_id,
-                    task.id,
+                    current_trial_id(task),
                     self.service_name or "-",
                     pending["trace_id"],
                     pending.get("root") or "-",
@@ -675,7 +675,7 @@ class OtelAgentHarness(AgentHarness):
                 )
                 error_message = (
                     f"OTLP trace {pending['trace_id']} matched task "
-                    f"{task.id!r} but was not accepted within {elapsed:.1f}s "
+                    f"{current_trial_id(task)!r} but was not accepted within {elapsed:.1f}s "
                     f"(settle_s={self._settle_s:.1f}, quiet_for={quiet_s:.2f}s, "
                     f"status={pending.get('status')!r}, root={pending.get('root')!r}, "
                     f"spans={pending.get('spans')})"
@@ -689,11 +689,11 @@ class OtelAgentHarness(AgentHarness):
                     for item in recent[:8]
                 )
                 logger.error(
-                    "otlp trace correlation failed run_id=%s sample_id=%s "
+                    "otlp trace correlation failed run_id=%s trial_id=%s "
                     "service=%s new_traces=%d candidates=%s fallback=%s "
                     "wait_for_status=%s elapsed_s=%.1f trace_ids=[%s] agent_error=%s",
                     self.run_id,
-                    task.id,
+                    current_trial_id(task),
                     self.service_name or "-",
                     len(recent),
                     primary_candidates,
@@ -705,7 +705,7 @@ class OtelAgentHarness(AgentHarness):
                 )
                 error_message = (
                     f"received {len(recent)} OTLP trace(s) within {elapsed:.1f}s "
-                    f"but none matched task {task.id!r} "
+                    f"but none matched task {current_trial_id(task)!r} "
                     f"(candidates={primary_candidates!r}, "
                     f"fallback={fallback_candidates!r}, "
                     f"wait_for_status={self._wait_for_status}, "
@@ -715,11 +715,11 @@ class OtelAgentHarness(AgentHarness):
                     error_message += f"; agent command: {agent_detail[-500:]}"
             else:
                 logger.error(
-                    "otlp trace not received run_id=%s sample_id=%s service=%s "
+                    "otlp trace not received run_id=%s trial_id=%s service=%s "
                     "timeout_s=%.1f elapsed_s=%.1f agent_returncode=%s "
                     "agent_error=%s stderr=%s",
                     self.run_id,
-                    task.id,
+                    current_trial_id(task),
                     self.service_name or "-",
                     self.wait_timeout_s,
                     elapsed,
@@ -728,14 +728,14 @@ class OtelAgentHarness(AgentHarness):
                     (runtime_info.get("_stderr") or "").strip()[-500:] or "-",
                 )
                 error_message = (
-                    f"no OTLP trace received for task {task.id!r} within "
+                    f"no OTLP trace received for task {current_trial_id(task)!r} within "
                     f"{self.wait_timeout_s:.1f}s; agent_returncode="
                     f"{runtime_info.get('_returncode')}"
                 )
                 if agent_detail:
                     error_message += f"; agent command: {agent_detail[-500:]}"
             return AgentRunResult(
-                sample_id=task.id,
+                trial_id=current_trial_id(task),
                 status="timeout",
                 error=error_message,
                 trace=Transcript(),
@@ -775,9 +775,9 @@ class OtelAgentHarness(AgentHarness):
                 fallback[f"langsmith.metadata.{key}"] = str(value)
         try:
             traces = await asyncio.to_thread(
-                self.store.list_otel_traces_for_sample,
-                task.id,
-                sample_attr=self._sample_id_attribute,
+                self.store.list_otel_traces_for_trial,
+                current_trial_id(task),
+                trial_attr=self._trial_id_attribute,
                 fallback=fallback or None,
                 service_name=self.service_name or None,
                 run_id=self.run_id,
@@ -785,9 +785,9 @@ class OtelAgentHarness(AgentHarness):
             )
         except Exception:
             logger.exception(
-                "failed to load HITL trace chain run_id=%s sample_id=%s",
+                "failed to load HITL trace chain run_id=%s trial_id=%s",
                 self.run_id,
-                task.id,
+                current_trial_id(task),
             )
             traces = []
         chain = build_hitl_chain(traces)
@@ -795,10 +795,10 @@ class OtelAgentHarness(AgentHarness):
             chain = [fallback_hitl]
         if chain:
             logger.info(
-                "hitl chain reconstructed run_id=%s sample_id=%s interactions=%d "
+                "hitl chain reconstructed run_id=%s trial_id=%s interactions=%d "
                 "previews=%s",
                 self.run_id,
-                task.id,
+                current_trial_id(task),
                 len(chain),
                 ",".join(
                     str(item.preview_trace_id or "-") for item in chain
@@ -807,10 +807,10 @@ class OtelAgentHarness(AgentHarness):
         return chain
 
     def _primary_candidates(self, task: Task) -> dict[str, str]:
-        value = str(task.id).strip()
+        value = str(current_trial_id(task)).strip()
         if not value:
             return {}
-        return {self._sample_id_attribute: value}
+        return {self._trial_id_attribute: value}
 
     def _fallback_candidates(
         self, task: Task, runtime_info: dict[str, Any]
@@ -850,7 +850,7 @@ class OtelAgentHarness(AgentHarness):
                         store.claim_otel_trace,
                         str(explicit_trace_id),
                         run_id=self.run_id,
-                        sample_id=task.id,
+                        trial_id=current_trial_id(task),
                     )
                 trace["_matched_by"] = "explicit_trace_id"
                 return trace
@@ -860,7 +860,7 @@ class OtelAgentHarness(AgentHarness):
             trace = await asyncio.to_thread(
                 store.claim_next_otel_trace,
                 run_id=self.run_id,
-                sample_id=task.id,
+                trial_id=current_trial_id(task),
                 service_name=self.service_name or None,
                 since=since,
             )
@@ -880,11 +880,11 @@ class OtelAgentHarness(AgentHarness):
                 if not self._acceptable(primary_trace):
                     return None
                 if not claim:
-                    primary_trace["_matched_by"] = "sample_id"
+                    primary_trace["_matched_by"] = "trial_id"
                     return primary_trace
                 claimed = await self._claim_if_free(primary_trace, task)
                 if claimed is not None:
-                    claimed["_matched_by"] = "sample_id"
+                    claimed["_matched_by"] = "trial_id"
                 return claimed
 
             # Phase 2: only after a grace period, fall back to session/thread.
@@ -908,7 +908,7 @@ class OtelAgentHarness(AgentHarness):
             trace = await asyncio.to_thread(
                 store.claim_next_otel_trace,
                 run_id=self.run_id,
-                sample_id=task.id,
+                trial_id=current_trial_id(task),
                 service_name=self.service_name or None,
                 since=since,
             )
@@ -942,7 +942,7 @@ class OtelAgentHarness(AgentHarness):
             self.store.claim_otel_trace,
             str(trace["trace_id"]),
             run_id=self.run_id,
-            sample_id=task.id,
+            trial_id=current_trial_id(task),
         )
         if claimed or trace.get("claimed_by_run") in {None, "", self.run_id}:
             return trace
@@ -999,9 +999,11 @@ class OtelAgentHarness(AgentHarness):
         environment.update(self.agent_env)
         environment.update(
             {
-                "XIE_EVAL_SAMPLE_ID": task.id,
-                "XIE_EVAL_SAMPLE_INPUT": task.input,
-                "XIE_EVAL_SAMPLE_METADATA": json.dumps(
+                "XIE_EVAL_TRIAL_ID": current_trial_id(task),
+                "XIE_EVAL_TASK_ID": task.id,
+                "XIE_EVAL_TRIAL_INDEX": str(current_trial_index(task)),
+                "XIE_EVAL_TASK_INPUT": task.input,
+                "XIE_EVAL_TASK_METADATA": json.dumps(
                     task.metadata, ensure_ascii=False, default=str
                 ),
                 "XIE_EVAL_RUN_ID": self.run_id,
@@ -1035,9 +1037,9 @@ class OtelAgentHarness(AgentHarness):
 
         command_started = time.time()
         logger.info(
-            "agent command started run_id=%s sample_id=%s command=%s cwd=%s",
+            "agent command started run_id=%s trial_id=%s command=%s cwd=%s",
             self.run_id,
-            task.id,
+            current_trial_id(task),
             command_repr,
             self.agent_cwd or ".",
         )
@@ -1049,9 +1051,9 @@ class OtelAgentHarness(AgentHarness):
             process.kill()
             await process.wait()
             logger.error(
-                "agent command timed out run_id=%s sample_id=%s timeout_s=%.1f",
+                "agent command timed out run_id=%s trial_id=%s timeout_s=%.1f",
                 self.run_id,
-                task.id,
+                current_trial_id(task),
                 self.wait_timeout_s,
             )
             raise TimeoutError(
@@ -1063,10 +1065,10 @@ class OtelAgentHarness(AgentHarness):
         info["_stderr"] = stderr.decode("utf-8", errors="replace")
         info["_returncode"] = process.returncode
         logger.info(
-            "agent command finished run_id=%s sample_id=%s returncode=%s "
+            "agent command finished run_id=%s trial_id=%s returncode=%s "
             "duration_s=%.2f session_id=%s thread_id=%s trace_id=%s stderr=%s",
             self.run_id,
-            task.id,
+            current_trial_id(task),
             process.returncode,
             time.time() - command_started,
             info.get("session_id") or "-",
@@ -1076,10 +1078,10 @@ class OtelAgentHarness(AgentHarness):
         )
         if process.returncode:
             logger.error(
-                "agent command exited with %s run_id=%s sample_id=%s stderr=%s",
+                "agent command exited with %s run_id=%s trial_id=%s stderr=%s",
                 process.returncode,
                 self.run_id,
-                task.id,
+                current_trial_id(task),
                 info["_stderr"][-500:],
             )
         return info
@@ -1137,6 +1139,7 @@ def result_from_trace(
     trace: dict[str, Any],
     task: Task,
     *,
+    trial_id: str | None = None,
     run_id: str = "",
     agent_name: str = "",
     hitl: HitlInfo | None = None,
@@ -1148,18 +1151,19 @@ def result_from_trace(
     Shared by the collector target and the reconcile command.
     """
 
+    effective_trial_id = trial_id or current_trial_id(task)
     trace_model = Transcript.from_otel_spans(
         str(trace["trace_id"]),
         trace.get("spans") or [],
         run_id=run_id,
-        sample_id=task.id,
+        trial_id=effective_trial_id,
         agent_name=agent_name,
     )
     logger.info(
-        "otlp trace correlated run_id=%s sample_id=%s trace_id=%s "
+        "otlp trace correlated run_id=%s trial_id=%s trace_id=%s "
         "service=%s spans=%d status=%s duration_ms=%.1f matched_by=%s",
         run_id,
-        task.id,
+        effective_trial_id,
         trace["trace_id"],
         trace.get("service_name") or "-",
         trace.get("span_count") or 0,
@@ -1200,17 +1204,17 @@ def result_from_trace(
             f"{trace.get('_matched_by') or '-'})"
         )
         logger.warning(
-            "correlated trace reports error run_id=%s sample_id=%s "
+            "correlated trace reports error run_id=%s trial_id=%s "
             "trace_id=%s root=%s spans=%s matched_by=%s",
             run_id,
-            task.id,
+            effective_trial_id,
             trace["trace_id"],
             trace.get("root_span_name") or "-",
             trace.get("span_count"),
             trace.get("_matched_by") or "-",
         )
     return AgentRunResult(
-        sample_id=task.id,
+        trial_id=effective_trial_id,
         output=trace_model.final_answer or "",
         trace=trace_model,
         status=status,  # type: ignore[arg-type]

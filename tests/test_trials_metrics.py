@@ -26,7 +26,7 @@ def _trial(task_id: str, trial_index: int, passed: bool) -> TrialResult:
         task_id=task_id,
         trial_index=trial_index,
         trial_id=f"{task_id}#trial-{trial_index}",
-        agent_harness=AgentRunResult(sample_id=task_id, output="ok" if passed else "no"),
+        agent_harness=AgentRunResult(trial_id=task_id, output="ok" if passed else "no"),
         passed=passed,
     )
 
@@ -34,7 +34,7 @@ def _trial(task_id: str, trial_index: int, passed: bool) -> TrialResult:
 def test_trial_identity_defaults_from_task() -> None:
     trial = TrialResult(
         task=Task(id="t1", input="q"),
-        agent_harness=AgentRunResult(sample_id="t1"),
+        agent_harness=AgentRunResult(trial_id="t1"),
         passed=True,
     )
     assert trial.task_id == "t1"

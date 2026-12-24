@@ -265,7 +265,7 @@ def render_comparison_html(comparison: dict[str, Any]) -> str:
         for row in rows[:50]:
             blocks.append(
                 f"<details{' open' if opened else ''}>"
-                f"<summary>{html_escape(row['sample_id'])}</summary>"
+                f"<summary>{html_escape(row['trial_id'])}</summary>"
                 f"<p><strong>Input:</strong><br>{html_escape(truncate_text(row.get('input'), 1200))}</p>"
                 f"<p><strong>Expected:</strong><br><code>{html_escape(truncate_text(row.get('expected'), 1200))}</code></p>"
                 f"<p><strong>Baseline ({html_escape(row.get('baseline_status'))}):</strong><br>"

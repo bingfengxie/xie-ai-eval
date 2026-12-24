@@ -67,7 +67,7 @@ def test_load_yaml_and_custom_fields(tmp_path: Path) -> None:
 
 def test_limit(tmp_path: Path, dataset_path: Path) -> None:
     samples = load_dataset(DatasetConfig(path=str(dataset_path), limit=2))
-    assert [sample.id for sample in samples] == ["s1", "s2"]
+    assert [task.id for task in samples] == ["s1", "s2"]
 
 
 def test_missing_input_field(tmp_path: Path) -> None:

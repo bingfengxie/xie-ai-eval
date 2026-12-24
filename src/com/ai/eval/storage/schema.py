@@ -99,9 +99,12 @@ CREATE TABLE IF NOT EXISTS otel_traces (
     resource_json TEXT NOT NULL DEFAULT '{}',
     attributes_json TEXT NOT NULL DEFAULT '{}',
     claimed_by_run TEXT,
-    claimed_sample_id TEXT,
+    claimed_trial_id TEXT,
     received_at DOUBLE PRECISION NOT NULL
 );
+
+ALTER TABLE otel_traces ADD COLUMN IF NOT EXISTS claimed_trial_id TEXT;
+ALTER TABLE otel_traces DROP COLUMN IF EXISTS claimed_sample_id;
 
 CREATE TABLE IF NOT EXISTS otel_spans (
     trace_id TEXT NOT NULL,

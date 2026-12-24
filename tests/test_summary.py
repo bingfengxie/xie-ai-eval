@@ -18,7 +18,7 @@ from com.ai.eval.reporting import (
 
 
 def _result(
-    sample_id: str,
+    trial_id: str,
     status: str = "success",
     *,
     passed: bool = True,
@@ -28,9 +28,9 @@ def _result(
     cost: float = 0.01,
 ) -> TrialResult:
     return TrialResult(
-        task=Task(id=sample_id, input="q"),
+        task=Task(id=trial_id, input="q"),
         agent_harness=AgentRunResult(
-            sample_id=sample_id,
+            trial_id=trial_id,
             status=status,  # type: ignore[arg-type]
             latency_ms=latency,
             total_tokens=tokens,

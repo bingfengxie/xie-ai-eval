@@ -7,7 +7,7 @@ the standard OTLP/HTTP wire format.  It is used by the example target config as
 evaluate) runs offline.
 
 Environment supplied by OtelAgentHarness:
-    XIE_EVAL_SAMPLE_ID, XIE_EVAL_SAMPLE_INPUT, XIE_EVAL_SAMPLE_METADATA
+    XIE_EVAL_TRIAL_ID, XIE_EVAL_TASK_INPUT, XIE_EVAL_TASK_METADATA
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT (default http://127.0.0.1:4318/v1/traces)
 """
 
@@ -60,8 +60,8 @@ def _json(value: Any) -> str:
 
 
 def main() -> int:
-    sample_id = os.environ.get("XIE_EVAL_SAMPLE_ID", "act-create-001")
-    metadata = json.loads(os.environ.get("XIE_EVAL_SAMPLE_METADATA") or "{}")
+    trial_id = os.environ.get("XIE_EVAL_TRIAL_ID", "act-create-001#trial-1")
+    metadata = json.loads(os.environ.get("XIE_EVAL_TASK_METADATA") or "{}")
     endpoint = os.environ.get(
         "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://127.0.0.1:4318/v1/traces"
     )
@@ -133,7 +133,7 @@ def main() -> int:
                 _kv("service.name", "act-agent"),
                 _kv("service.version", "eval-demo"),
                 _kv("deployment.environment", "local"),
-                _kv("xie_eval.sample_id", sample_id),
+                _kv("xie_eval.trial_id", trial_id),
             ]
         )
     )
@@ -154,10 +154,10 @@ def main() -> int:
             "openinference.span.kind": "AGENT",
             "langsmith.span.kind": "chain",
             "langsmith.trace.name": "act-agent",
-            "xie_eval.sample_id": sample_id,
-            "langsmith.metadata.session_id": f"session-{sample_id}",
-            "langsmith.metadata.thread_id": f"thread-{sample_id}",
-            "gen_ai.prompt": _json({"messages": [{"role": "user", "content": os.environ.get("XIE_EVAL_SAMPLE_INPUT", "")}]}),
+            "xie_eval.trial_id": trial_id,
+            "langsmith.metadata.session_id": f"session-{trial_id}",
+            "langsmith.metadata.thread_id": f"thread-{trial_id}",
+            "gen_ai.prompt": _json({"messages": [{"role": "user", "content": os.environ.get("XIE_EVAL_TASK_INPUT", "")}]}),
             "gen_ai.completion": _json(
                 {"messages": [{"type": "ai", "content": final_answer}]}
             ),
@@ -176,7 +176,7 @@ def main() -> int:
         {
             "openinference.span.kind": "CHAIN",
             "langsmith.span.kind": "chain",
-            "xie_eval.sample_id": sample_id,
+            "xie_eval.trial_id": trial_id,
             "gen_ai.prompt": _json({"message": "新建活动 中秋节16"}),
             "gen_ai.completion": _json({"skill": "act-mcp-combined-create"}),
         },
@@ -196,9 +196,9 @@ def main() -> int:
             "langsmith.span.kind": "llm",
             "gen_ai.request.model": "deepseek-flash",
             "gen_ai.operation.name": "chat",
-            "xie_eval.sample_id": sample_id,
+            "xie_eval.trial_id": trial_id,
             "gen_ai.prompt": _json(
-                {"messages": [{"role": "user", "content": os.environ.get("XIE_EVAL_SAMPLE_INPUT", "")}]}
+                {"messages": [{"role": "user", "content": os.environ.get("XIE_EVAL_TASK_INPUT", "")}]}
             ),
             "gen_ai.completion": _json(
                 {
@@ -231,7 +231,7 @@ def main() -> int:
             "openinference.span.kind": "TOOL",
             "langsmith.span.kind": "tool",
             "gen_ai.tool.name": "create_big_activity_with_products",
-            "xie_eval.sample_id": sample_id,
+            "xie_eval.trial_id": trial_id,
             "gen_ai.prompt": _json(tool_args),
             "gen_ai.completion": _json(
                 {
@@ -272,7 +272,7 @@ def main() -> int:
         json.dumps(
             {
                 "trace_id": trace_id,
-                "xie_eval.sample_id": sample_id,
+                "xie_eval.trial_id": trial_id,
                 "span_count": 4,
                 "endpoint": endpoint,
             },

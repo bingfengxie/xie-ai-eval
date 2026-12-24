@@ -65,7 +65,7 @@ class FixedAgentHarness(AgentHarness):
             if self.delay:
                 await asyncio.sleep(self.delay)
             return AgentRunResult(
-                sample_id=task.id,
+                trial_id=task.id,
                 output=self.output,
                 status=self.status,  # type: ignore[arg-type]
                 error=self.error,
@@ -87,7 +87,7 @@ class FlakyAgentHarness(FixedAgentHarness):
         self.calls += 1
         if self.calls <= self.fail_times:
             return AgentRunResult(
-                sample_id=task.id,
+                trial_id=task.id,
                 status="error",
                 error="transient failure",
                 total_tokens=self.tokens,
@@ -141,7 +141,7 @@ def make_context(
         metadata=metadata or {},
     )
     result = AgentRunResult(
-        sample_id="s1",
+        trial_id="s1",
         output=output,
         trace=trace or Transcript(final_answer=output),
         status=status,  # type: ignore[arg-type]

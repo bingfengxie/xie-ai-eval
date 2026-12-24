@@ -10,7 +10,7 @@ endpoint          *required*  URL of the Agent API
 method            HTTP method  (default POST)
 timeout_s         per-request timeout in seconds  (default 60)
 headers           dict of HTTP headers  (default {})
-request_template  template string supporting ``${input}``, ``${sample_id}``,
+request_template  template string supporting ``${input}``, ``${trial_id}``,
                   ``${metadata.<key>}`` substitution.  Use for JSON POST body.
 request_path      JSONPath-like string pointing into the dataset row when the
                   request payload should come from the raw task data.
@@ -34,16 +34,17 @@ from typing import Any
 import httpx
 
 from ..domain import Task, AgentRunResult, Transcript
-from .base import AgentHarness
+from .base import AgentHarness, current_trial_id
 
 
-_VAR_REPLACEMENTS = ("${input}", "${sample_id}")
+_VAR_REPLACEMENTS = ("${input}", "${trial_id}", "${task_id}")
 
 
 def _render_template(template: str, task: Task) -> str:
-    """Substitute ``${input}``, ``${sample_id}`` and ``${metadata.<key>}``."""
+    """Substitute ``${input}``, ``${trial_id}``, ``${task_id}`` and metadata."""
     text = template.replace("${input}", str(task.input))
-    text = text.replace("${sample_id}", str(task.id))
+    text = text.replace("${trial_id}", str(current_trial_id(task)))
+    text = text.replace("${task_id}", str(task.id))
     # metadata key expansion
     if isinstance(task.metadata, dict):
         for key, value in task.metadata.items():
@@ -142,7 +143,7 @@ class HttpAgentHarness(AgentHarness):
         except httpx.TimeoutException:
             elapsed_ms = (time.perf_counter() - t0) * 1000
             return AgentRunResult(
-                sample_id=task.id,
+                trial_id=current_trial_id(task),
                 output="",
                 trace=Transcript(),
                 status="timeout",
@@ -152,7 +153,7 @@ class HttpAgentHarness(AgentHarness):
         except Exception as exc:  # noqa: BLE001
             elapsed_ms = (time.perf_counter() - t0) * 1000
             return AgentRunResult(
-                sample_id=task.id,
+                trial_id=current_trial_id(task),
                 output="",
                 trace=Transcript(),
                 status="error",
@@ -184,12 +185,12 @@ class HttpAgentHarness(AgentHarness):
             steps_path=self.trace_path,
             step_mapping=self.trace_mapping,
             run_id="",
-            sample_id=task.id,
+            trial_id=current_trial_id(task),
             agent_name=self.name,
         )
 
         return AgentRunResult(
-            sample_id=task.id,
+            trial_id=current_trial_id(task),
             output=answer_str,
             trace=trace,
             status="success",

@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 
-from ..agent_harness.base import AgentHarness
+from ..agent_harness.base import AgentHarness, TrialContext, bind_trial, reset_trial
 from ..config import BudgetConfig, ConcurrencyConfig, RetryConfig, ScoringConfig
 from ..domain import (
     AgentRunResult,
@@ -179,42 +179,53 @@ class ExecutionEngine:
             attempts = attempt
             if attempt > 1 and budget.exhausted_reason() is not None:
                 break
+            context_token = bind_trial(
+                TrialContext(
+                    task_id=task.id,
+                    trial_index=trial_index,
+                    trial_id=trial_id,
+                )
+            )
             try:
-                result = await asyncio.wait_for(
-                    self.agent_harness.run(task),
-                    timeout=self.budget_config.per_trial_timeout_s,
-                )
-            except asyncio.TimeoutError:
-                logger.error(
-                    "trial execution timed out run_id=%s trial_id=%s timeout_s=%.1f",
-                    self.run_id,
-                    trial_id,
-                    self.budget_config.per_trial_timeout_s,
-                )
-                result = AgentRunResult(
-                    sample_id=task.id,
-                    status="timeout",
-                    error=(
-                        "trial timed out after "
-                        f"{self.budget_config.per_trial_timeout_s:.1f}s"
-                    ),
-                    trace=Transcript(),
-                )
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.exception(
-                    "agent harness raised run_id=%s trial_id=%s attempt=%d",
-                    self.run_id,
-                    trial_id,
-                    attempt,
-                )
-                result = AgentRunResult(
-                    sample_id=task.id,
-                    status="error",
-                    error=f"{type(exc).__name__}: {exc}",
-                    trace=Transcript(),
-                )
+                try:
+                    result = await asyncio.wait_for(
+                        self.agent_harness.run(task),
+                        timeout=self.budget_config.per_trial_timeout_s,
+                    )
+                except asyncio.TimeoutError:
+                    logger.error(
+                        "trial execution timed out run_id=%s trial_id=%s timeout_s=%.1f",
+                        self.run_id,
+                        trial_id,
+                        self.budget_config.per_trial_timeout_s,
+                    )
+                    result = AgentRunResult(
+                        trial_id=trial_id,
+                        status="timeout",
+                        error=(
+                            "trial timed out after "
+                            f"{self.budget_config.per_trial_timeout_s:.1f}s"
+                        ),
+                        trace=Transcript(),
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.exception(
+                        "agent harness raised run_id=%s trial_id=%s attempt=%d",
+                        self.run_id,
+                        trial_id,
+                        attempt,
+                    )
+                    result = AgentRunResult(
+                        trial_id=trial_id,
+                        status="error",
+                        error=f"{type(exc).__name__}: {exc}",
+                        trace=Transcript(),
+                    )
+                result.trial_id = trial_id
+            finally:
+                reset_trial(context_token)
 
             budget.record(result)
             prompt_tokens += result.prompt_tokens
@@ -290,7 +301,7 @@ class ExecutionEngine:
             trial_index=trial_index,
             trial_id=make_trial_id(task.id, trial_index),
             agent_harness=AgentRunResult(
-                sample_id=task.id,
+                trial_id=make_trial_id(task.id, trial_index),
                 status="skipped",
                 error=reason,
                 trace=trace,

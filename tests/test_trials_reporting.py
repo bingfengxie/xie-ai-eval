@@ -27,7 +27,7 @@ def _trial(task_id: str, trial_index: int, passed: bool) -> TrialResult:
         trial_index=trial_index,
         trial_id=f"{task_id}#trial-{trial_index}",
         agent_harness=AgentRunResult(
-            sample_id=task_id,
+            trial_id=task_id,
             output="ok" if passed else "bad",
             status="success",
         ),

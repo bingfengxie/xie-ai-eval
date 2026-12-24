@@ -3,10 +3,50 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from contextvars import ContextVar, Token
+from dataclasses import dataclass
 from typing import Any
 
 from ..config import AgentHarnessConfig
-from ..domain import AgentRunResult, Task
+from ..domain import AgentRunResult, Task, make_trial_id
+
+
+@dataclass(frozen=True)
+class TrialContext:
+    task_id: str
+    trial_index: int
+    trial_id: str
+
+
+_current_trial: ContextVar[TrialContext | None] = ContextVar(
+    "xie_eval_current_trial", default=None
+)
+
+
+def bind_trial(context: TrialContext) -> Token[TrialContext | None]:
+    return _current_trial.set(context)
+
+
+def reset_trial(token: Token[TrialContext | None]) -> None:
+    _current_trial.reset(token)
+
+
+def current_trial() -> TrialContext | None:
+    return _current_trial.get()
+
+
+def current_trial_id(task: Task) -> str:
+    context = current_trial()
+    if context is not None and context.task_id == task.id:
+        return context.trial_id
+    return make_trial_id(task.id, 1)
+
+
+def current_trial_index(task: Task) -> int:
+    context = current_trial()
+    if context is not None and context.task_id == task.id:
+        return context.trial_index
+    return 1
 
 
 class AgentHarness(ABC):

@@ -430,10 +430,10 @@ class EvalPlatform:
                     "only applies to collector targets"
                 )
             correlation = otel.correlation
-            sample_attr = (
-                correlation.sample_id_attribute
+            trial_attr = (
+                correlation.trial_id_attribute
                 if correlation is not None
-                else "xie_eval.sample_id"
+                else "xie_eval.trial_id"
             )
             expire_after_s = (
                 correlation.hitl.expire_after_s
@@ -452,7 +452,7 @@ class EvalPlatform:
                 if not agent_run.hitl and not agent_run.hitl_chain:
                     continue
                 chain = await self._load_hitl_chain(
-                    run, result, sample_attr, otel.service_name or None
+                    run, result, trial_attr, otel.service_name or None
                 )
                 if chain and agent_run.hitl_chain != chain:
                     agent_run.hitl_chain = chain
@@ -468,7 +468,7 @@ class EvalPlatform:
                 if hitl is None:
                     continue
                 trace = await self._find_resume_trace(
-                    run, result, sample_attr, otel.service_name or None
+                    run, result, trial_attr, otel.service_name or None
                 )
                 if trace is not None:
                     trace_id = str(trace["trace_id"])
@@ -478,10 +478,10 @@ class EvalPlatform:
                             self.store.claim_otel_trace,
                             trace_id,
                             run_id=run.id,
-                            sample_id=result.task.id,
+                            trial_id=result.trial_id,
                         )
                         chain = chain or await self._load_hitl_chain(
-                            run, result, sample_attr, otel.service_name or None
+                            run, result, trial_attr, otel.service_name or None
                         )
                         if not chain:
                             chain = [hitl]
@@ -501,6 +501,7 @@ class EvalPlatform:
                         new_agent_run = result_from_trace(
                             trace,
                             result.task,
+                            trial_id=result.trial_id,
                             run_id=run.id,
                             agent_name=run.target_name,
                             hitl_chain=chain,
@@ -527,11 +528,11 @@ class EvalPlatform:
                         reconciled += 1
                         changed = True
                         logger.info(
-                            "hitl reconciled run_id=%s sample_id=%s "
+                            "hitl reconciled run_id=%s trial_id=%s "
                             "interactions=%d state=%s final_trace_id=%s "
                             "passed=%s",
                             run.id,
-                            result.task.id,
+                            result.trial_id,
                             len(chain),
                             aggregate_hitl_state(chain),
                             trace_id,
@@ -635,15 +636,15 @@ class EvalPlatform:
         self,
         run: EvaluationRun,
         result: TrialResult,
-        sample_attr: str,
+        trial_attr: str,
         service_name: str | None,
     ) -> dict[str, Any] | None:
         hitl = result.agent_harness.hitl
         since = (hitl.received_at if hitl is not None else None) or run.started_at
-        candidates = {sample_attr: result.task.id}
+        candidates = {trial_attr: result.trial_id}
         # A resume triggered by a real user (not the eval driver) usually has
-        # no X-Xie-Eval-Sample-Id header.  Fall back to the session/thread ids
-        # captured from the HITL preview, or from the sample metadata.
+        # no X-Xie-Eval-Trial-Id header.  Fall back to the session/thread ids
+        # captured from the HITL preview, or from the task metadata.
         for key in ("session_id", "thread_id", "request_id"):
             value = getattr(hitl, key, None) if hitl is not None else None
             if value:
@@ -687,7 +688,7 @@ class EvalPlatform:
         self,
         run: EvaluationRun,
         result: TrialResult,
-        sample_attr: str,
+        trial_attr: str,
         service_name: str | None,
     ) -> list[HitlInfo]:
         existing = list(result.agent_harness.hitl_chain or [])
@@ -708,9 +709,9 @@ class EvalPlatform:
         )
         try:
             traces = await asyncio.to_thread(
-                self.store.list_otel_traces_for_sample,
-                result.task.id,
-                sample_attr=sample_attr,
+                self.store.list_otel_traces_for_trial,
+                result.trial_id,
+                trial_attr=trial_attr,
                 fallback=fallback or None,
                 service_name=service_name,
                 run_id=run.id,
@@ -718,9 +719,9 @@ class EvalPlatform:
             )
         except Exception:
             logger.exception(
-                "failed to load HITL trace chain run_id=%s sample_id=%s",
+                "failed to load HITL trace chain run_id=%s trial_id=%s",
                 run.id,
-                result.task.id,
+                result.trial_id,
             )
             traces = []
         chain = build_hitl_chain(traces)

@@ -78,9 +78,9 @@ def _to_task(row: Any, index: int, cfg: DatasetConfig, path: Path) -> Task:
             f"{path}: row {index + 1} missing input field {cfg.input_field!r}"
         )
 
-    sample_id = row.get(cfg.id_field)
-    if sample_id is None or str(sample_id).strip() == "":
-        sample_id = f"row-{index + 1}"
+    trial_id = row.get(cfg.id_field)
+    if trial_id is None or str(trial_id).strip() == "":
+        trial_id = f"row-{index + 1}"
 
     metadata = row.get(cfg.metadata_field, {})
     if metadata is None:
@@ -92,7 +92,7 @@ def _to_task(row: Any, index: int, cfg: DatasetConfig, path: Path) -> Task:
         )
 
     return Task(
-        id=str(sample_id),
+        id=str(trial_id),
         input=str(input_value),
         expected=row.get(cfg.expected_field),
         context=row.get(cfg.context_field),

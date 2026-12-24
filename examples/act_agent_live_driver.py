@@ -1,11 +1,11 @@
-"""Drive a live act-agent HTTP session for one evaluation sample.
+"""Drive a live act-agent HTTP session for one evaluation Trial.
 
-The OtelAgentHarness launches this command with ``XIE_EVAL_SAMPLE_INPUT`` and
-``XIE_EVAL_SAMPLE_METADATA``.  The script logs in, creates a session, sends the
-creation request, confirms the HITL interrupt, then prints the session and
-thread ids as JSON.  Spans exported by act-agent over OTLP carry
-``langsmith.metadata.session_id`` / ``thread_id``, which the evaluator uses to
-correlate the trace to this sample.
+The OtelAgentHarness launches this command with ``XIE_EVAL_TRIAL_ID``,
+``XIE_EVAL_TASK_ID``, ``XIE_EVAL_TRIAL_INDEX`` and task input/metadata.  The
+script logs in, creates a session, sends the creation request, confirms the
+HITL interrupt, then prints the session and thread ids as JSON.  Spans exported
+by act-agent over OTLP carry ``xie_eval.trial_id`` and LangSmith session/thread
+metadata used to correlate the trace to this Trial.
 
 Required act-agent configuration (a separate instance is fine):
     ACT_AGENT_OTEL_ENABLED=true
@@ -90,18 +90,25 @@ def main() -> int:
     tenant = os.environ.get("ACT_AGENT_TENANT", "default")
     username = os.environ.get("ACT_AGENT_USERNAME", "admin")
     password = os.environ.get("ACT_AGENT_PASSWORD", "admin123")
-    sample_id = os.environ.get("XIE_EVAL_SAMPLE_ID", "").strip()
+    trial_id = os.environ.get("XIE_EVAL_TRIAL_ID", "").strip()
+    task_id = os.environ.get("XIE_EVAL_TASK_ID", "").strip()
     run_id = os.environ.get("XIE_EVAL_RUN_ID", "").strip()
-    message = os.environ.get("XIE_EVAL_SAMPLE_INPUT", "").strip()
-    # Dataset templates can reference the current run/sample so multi-step
+    message = os.environ.get("XIE_EVAL_TASK_INPUT", "").strip()
+    # Dataset templates can reference the current run/task/trial so multi-step
     # cases use a fresh, collision-free entity name on every run.
-    message = message.replace("{{run_id}}", run_id).replace(
-        "{{sample_id}}", sample_id
+    message = (
+        message.replace("{{run_id}}", run_id)
+        .replace("{{task_id}}", task_id)
+        .replace("{{trial_id}}", trial_id)
     )
-    metadata = json.loads(os.environ.get("XIE_EVAL_SAMPLE_METADATA") or "{}")
-    confirmation = str(
-        metadata.get("confirmation") or "确认创建"
-    ).strip().replace("{{run_id}}", run_id)
+    metadata = json.loads(os.environ.get("XIE_EVAL_TASK_METADATA") or "{}")
+    confirmation = (
+        str(metadata.get("confirmation") or "确认创建")
+        .strip()
+        .replace("{{run_id}}", run_id)
+        .replace("{{task_id}}", task_id)
+        .replace("{{trial_id}}", trial_id)
+    )
     hitl_meta = metadata.get("hitl") if isinstance(metadata.get("hitl"), dict) else {}
     hitl_decision = str(hitl_meta.get("decision") or "confirm").strip().lower()
     raw_decisions = hitl_meta.get("decisions")
@@ -126,7 +133,7 @@ def main() -> int:
         max_rounds = 5
 
     if not message:
-        print("XIE_EVAL_SAMPLE_INPUT is empty", file=sys.stderr)
+        print("XIE_EVAL_TASK_INPUT is empty", file=sys.stderr)
         return 2
 
     keep_session = os.environ.get("ACT_AGENT_KEEP_SESSION", "").strip().lower() in {
@@ -147,10 +154,10 @@ def main() -> int:
         token = login.json()["access_token"]
         plain_auth = {"Authorization": f"Bearer {token}"}
         auth = dict(plain_auth)
-        if sample_id:
-            # act-agent maps this header to the `xie_eval.sample_id` span attr
+        if trial_id:
+            # act-agent maps this header to the `xie_eval.trial_id` span attr
             # and selects the dedicated eval LLM API key when configured.
-            auth["X-Xie-Eval-Sample-Id"] = sample_id
+            auth["X-Xie-Eval-Trial-Id"] = trial_id
 
         try:
             session_response = client.post(
@@ -244,7 +251,7 @@ def main() -> int:
                 keep_session = True
         finally:
             # act-agent caps active sessions per tenant (default 50) and eval
-            # runs create one session per sample.  Clean up finished sessions
+            # runs create one session per Trial.  Clean up finished sessions
             # so repeated runs don't exhaust the quota with HTTP 429.
             if session_id and not keep_session:
                 try:

@@ -425,7 +425,7 @@ class TestTranscriptOtelConversion:
 class TestTranscriptHttpConversion:
     def test_basic(self) -> None:
         trace = Transcript.from_http_response(
-            "t1", {}, final_answer="ok", run_id="r1", sample_id="s1"
+            "t1", {}, final_answer="ok", run_id="r1", trial_id="s1"
         )
         assert trace.final_answer == "ok"
         assert trace.trace_id == "t1"

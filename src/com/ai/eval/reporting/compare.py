@@ -53,9 +53,9 @@ def compare_runs(
         )
     )
 
-    for sample_id in all_ids:
-        base_trial = baseline_by_id.get(sample_id)
-        cand_trial = candidate_by_id.get(sample_id)
+    for trial_id in all_ids:
+        base_trial = baseline_by_id.get(trial_id)
+        cand_trial = candidate_by_id.get(trial_id)
         base_mean = trial_mean_score(base_trial) if base_trial else None
         cand_mean = trial_mean_score(cand_trial) if cand_trial else None
 
@@ -76,7 +76,7 @@ def compare_runs(
             }
 
         row = {
-            "sample_id": sample_id,
+            "trial_id": trial_id,
             "baseline_passed": base_trial.passed if base_trial else None,
             "candidate_passed": cand_trial.passed if cand_trial else None,
             "baseline_mean_score": base_mean,
@@ -283,7 +283,7 @@ def render_comparison_markdown(comparison: dict[str, Any]) -> str:
             lines.append("")
             return
         for row in rows[:limit]:
-            lines.append(f"### `{row['sample_id']}`")
+            lines.append(f"### `{row['trial_id']}`")
             lines.append("")
             lines.append(f"- Input: {md_cell(truncate_text(row['input'], 500))}")
             lines.append(

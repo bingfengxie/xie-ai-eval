@@ -59,7 +59,7 @@ def cmd_traces(args: argparse.Namespace) -> int:
             f"{trace['trace_id']:34} {trace['service_name'] or '-'!s:18} "
             f"{trace['span_count']:>5} {trace['duration_ms']:>9.1f}ms "
             f"{trace['status']:8} {format_time(trace['received_at']):19} "
-            f"{trace['claimed_sample_id'] or '-'}"
+            f"{trace['claimed_trial_id'] or '-'}"
         )
     return 0
 

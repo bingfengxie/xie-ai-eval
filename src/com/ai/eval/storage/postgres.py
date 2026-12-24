@@ -1,4 +1,4 @@
-"""PostgreSQL persistence for runs, samples, metrics and received OTLP traces.
+"""PostgreSQL persistence for runs, trials, graders and received OTLP traces.
 
 This backend implements the full :class:`~com.ai.eval.storage.contract.RunStore`
 surface plus OTLP trace storage, so the application and OTLP receiver are
@@ -6,7 +6,7 @@ independent of the concrete database driver.
 
 A single connection is shared behind a re-entrant lock because the OTLP
 receiver runs in HTTP worker threads while evaluation runs in the asyncio
-thread.  Writes use explicit transactions so a run/sample/metric batch is
+thread.  Writes use explicit transactions so a run/trial/grader batch is
 atomic; reads run in autocommit mode to avoid long-lived snapshots.
 """
 
@@ -600,7 +600,7 @@ class PostgresStore:
             "resource": json.loads(row["resource_json"] or "{}"),
             "attributes": json.loads(row["attributes_json"] or "{}"),
             "claimed_by_run": row["claimed_by_run"],
-            "claimed_sample_id": row["claimed_sample_id"],
+            "claimed_trial_id": row["claimed_trial_id"],
             "received_at": row["received_at"],
             "spans": [self._row_to_otel_span(span_row) for span_row in span_rows],
         }
@@ -660,27 +660,27 @@ class PostgresStore:
                 "span_count": row["span_count"],
                 "status": row["status"],
                 "claimed_by_run": row["claimed_by_run"],
-                "claimed_sample_id": row["claimed_sample_id"],
+                "claimed_trial_id": row["claimed_trial_id"],
                 "received_at": row["received_at"],
             }
             for row in rows
         ]
 
-    def list_otel_traces_for_sample(
+    def list_otel_traces_for_trial(
         self,
-        sample_id: str,
+        trial_id: str,
         *,
-        sample_attr: str = "xie_eval.sample_id",
+        trial_attr: str = "xie_eval.trial_id",
         fallback: dict[str, str] | None = None,
         service_name: str | None = None,
         run_id: str | None = None,
         since: float | None = None,
         limit: int = 500,
     ) -> list[dict[str, Any]]:
-        """Return every trace belonging to one sample's business flow.
+        """Return every trace belonging to one Trial's business flow.
 
-        Matches the primary sample attribute plus optional session/thread
-        fallbacks (a real user's ``/resume`` has no sample-id header).
+        Matches the primary trial attribute plus optional session/thread
+        fallbacks (a real user's ``/resume`` has no trial-id header).
         """
 
         clauses = ["(t.claimed_by_run IS NULL OR t.claimed_by_run = %s)"]
@@ -692,7 +692,7 @@ class PostgresStore:
             clauses.append("t.received_at >= %s")
             params.append(float(since))
         matches = ["(s.attributes_json::jsonb ->> %s) = %s"]
-        params.extend([sample_attr, sample_id])
+        params.extend([trial_attr, trial_id])
         for key, value in (fallback or {}).items():
             matches.append("(s.attributes_json::jsonb ->> %s) = %s")
             params.extend([str(key), str(value)])
@@ -710,7 +710,7 @@ class PostgresStore:
                 rows = self._conn.execute(sql, params).fetchall()
         except psycopg.Error as exc:
             raise StoreError(
-                f"failed to list OTLP traces for sample {sample_id}: {exc}"
+                f"failed to list OTLP traces for trial {trial_id}: {exc}"
             ) from exc
         traces: list[dict[str, Any]] = []
         for row in rows:
@@ -725,7 +725,7 @@ class PostgresStore:
         *,
         service_name: str | None = None,
         run_id: str | None = None,
-        sample_id: str | None = None,
+        trial_id: str | None = None,
         status: str | None = None,
         since: float | None = None,
         root_span_name_like: str | None = None,
@@ -793,18 +793,18 @@ class PostgresStore:
         trace_id: str,
         *,
         run_id: str,
-        sample_id: str,
+        trial_id: str,
     ) -> bool:
         try:
             with self._lock, self._conn.transaction():
                 cursor = self._conn.execute(
                     """
                     UPDATE otel_traces
-                    SET claimed_by_run = %s, claimed_sample_id = %s
+                    SET claimed_by_run = %s, claimed_trial_id = %s
                     WHERE trace_id = %s
                       AND (claimed_by_run IS NULL OR claimed_by_run = %s)
                     """,
-                    (run_id, sample_id, trace_id, run_id),
+                    (run_id, trial_id, trace_id, run_id),
                 )
             return cursor.rowcount > 0
         except psycopg.Error as exc:
@@ -816,7 +816,7 @@ class PostgresStore:
         self,
         *,
         run_id: str,
-        sample_id: str,
+        trial_id: str,
         service_name: str | None = None,
         since: float | None = None,
     ) -> dict[str, Any] | None:
@@ -841,7 +841,7 @@ class PostgresStore:
         if row is None:
             return None
         if not self.claim_otel_trace(
-            row["trace_id"], run_id=run_id, sample_id=sample_id
+            row["trace_id"], run_id=run_id, trial_id=trial_id
         ):
             return None
         return self.get_otel_trace(row["trace_id"])
