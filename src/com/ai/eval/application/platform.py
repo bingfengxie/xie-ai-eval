@@ -11,6 +11,7 @@ from typing import Any
 from ..config import EvaluationSuiteConfig, redact_config
 from ..datasets import dataset_fingerprint, load_dataset
 from ..domain import HitlInfo, EvaluationRun, TrialResult
+from ..environments import build_environment
 from ..errors import EvalError
 from ..graders import create_graders
 from ..graders.resolution import graders_for_task
@@ -131,6 +132,7 @@ class EvalPlatform:
         )
         agent_harness = build_agent_harness(config.agent_harness, store=self.store)
         graders = create_graders(config.graders)
+        environment = build_environment(config.environment, store=self.store)
 
         if hasattr(agent_harness, "run_id"):
             agent_harness.run_id = run_id
@@ -168,6 +170,7 @@ class EvalPlatform:
             progress=progress,
             scoring=config.scoring,
             trials=config.trials,
+            environment=environment,
         )
         engine.run_id = run_id
 
@@ -508,7 +511,10 @@ class EvalPlatform:
                         )
                         task_graders = graders_for_task(graders, result.task)
                         metrics = await evaluate_metrics(
-                            result.task, new_agent_run, task_graders
+                            result.task,
+                            new_agent_run,
+                            task_graders,
+                            outcome=result.outcome,
                         )
                         passed, score = compute_task_score(
                             metrics,
@@ -524,6 +530,7 @@ class EvalPlatform:
                             metrics=metrics,
                             passed=passed,
                             score=score,
+                            outcome=result.outcome,
                         )
                         reconciled += 1
                         changed = True
@@ -580,6 +587,7 @@ class EvalPlatform:
                             agent_harness=new_agent_run,
                             metrics=[],
                             passed=False,
+                            outcome=result.outcome,
                         )
                         expired += 1
                         changed = True

@@ -198,10 +198,11 @@ class PostgresStore:
                         INSERT INTO trials
                             (run_id, task_id, trial_index, trial_id, position,
                              status, passed, score, task_json, agent_run_json,
-                             latency_ms, tokens, cost_usd, error, hitl_state,
-                             hitl_json, preview_trace_id, final_trace_id)
+                             outcome_json, latency_ms, tokens, cost_usd, error,
+                             hitl_state, hitl_json, preview_trace_id,
+                             final_trace_id)
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                                %s, %s, %s, %s, %s, %s, %s, %s)
+                                %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         """,
                         (
                             run.id,
@@ -214,6 +215,7 @@ class PostgresStore:
                             trial_result.score,
                             self._dump(trial_result.task),
                             self._dump(agent_run),
+                            json.dumps(trial_result.outcome, ensure_ascii=False),
                             agent_run.latency_ms,
                             agent_run.total_tokens,
                             agent_run.cost_usd,
@@ -407,6 +409,7 @@ class PostgresStore:
                     metrics=graders_by_trial.get(key, []),
                     passed=bool(row["passed"]),
                     score=float(row.get("score") or 0.0),
+                    outcome=json.loads(row.get("outcome_json") or "{}"),
                 )
             )
         return results

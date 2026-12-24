@@ -284,6 +284,18 @@ class AlertingConfig(_StrictModel):
         return value
 
 
+class EnvironmentConfig(_StrictModel):
+    type: str = "noop"
+    options: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("type")
+    @classmethod
+    def _type_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("environment.type must not be empty")
+        return value.strip()
+
+
 class ReportConfig(_StrictModel):
     pass_k: list[int] = Field(default_factory=list)
 
@@ -315,6 +327,7 @@ class EvaluationSuiteConfig(_StrictModel):
     alerting: AlertingConfig = Field(default_factory=AlertingConfig)
     scoring: ScoringConfig = Field(default_factory=ScoringConfig)
     trials: int = Field(default=1, ge=1)
+    environment: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
     report: ReportConfig = Field(default_factory=ReportConfig)
     output_dir: str = "runs"
     priority: int = Field(default=5, ge=0, le=100)

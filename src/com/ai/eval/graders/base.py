@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ..config import GraderConfig
@@ -16,6 +16,7 @@ class EvalContext:
     task: Task
     result: AgentRunResult
     config: GraderConfig
+    outcome: dict[str, Any] = field(default_factory=dict)
 
     @property
     def expected(self) -> Any:

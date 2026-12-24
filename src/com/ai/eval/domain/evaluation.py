@@ -46,6 +46,7 @@ class TrialResult(BaseModel):
     metrics: list[GraderResult] = Field(default_factory=list)
     passed: bool = False
     score: float = 0.0
+    outcome: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _fill_identity(self) -> "TrialResult":

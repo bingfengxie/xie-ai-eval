@@ -57,7 +57,13 @@ def _sample_result(trial_id: str = "s1", passed: bool = True) -> TrialResult:
             reason="fine",
         ),
     ]
-    return TrialResult(task=sample, agent_harness=target, metrics=metrics, passed=passed)
+    return TrialResult(
+        task=sample,
+        agent_harness=target,
+        metrics=metrics,
+        passed=passed,
+        outcome={"answer": "a" if passed else "b", "checks": [1, 2]},
+    )
 
 
 def _run(
@@ -108,6 +114,7 @@ def test_save_and_load_run_with_samples_and_metrics(store: PostgresStore) -> Non
         ]
         assert result.metrics[0].details == {"nested": {"x": 1}}
         assert result.passed is True
+        assert result.outcome == {"answer": "a", "checks": [1, 2]}
 
         with PostgresStore(store.dsn) as reopened:
             assert reopened.get_run(run_id) is not None
