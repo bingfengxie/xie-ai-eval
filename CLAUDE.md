@@ -1,5 +1,8 @@
 # xie-ai-eval
 
+## 回复语言
+所有面向用户的回复一律使用简体中文。
+
 ## Agent skills
 
 ### Issue tracker
