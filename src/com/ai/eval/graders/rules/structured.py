@@ -71,20 +71,31 @@ class JSONSchemaGrader(BaseGrader):
         try:
             parsed = extract_json(context.result.output)
         except GraderError as exc:
-            return self.result(0.0, f"output is not JSON: {exc}")
+            reason = f"output is not JSON: {exc}"
+            return self.result(
+                reason=reason,
+                assertions=[self.assertion("json_schema", False, reason=reason)],
+            )
         errors = sorted(
             self._validator.iter_errors(parsed), key=lambda error: list(error.path)
         )
         if errors:
             first = errors[0]
             path = ".".join(str(part) for part in first.path) or "<root>"
+            reason = f"schema validation failed at {path}: {first.message}"
             return self.result(
-                0.0,
-                f"schema validation failed at {path}: {first.message}",
+                reason=reason,
+                assertions=[self.assertion("json_schema", False, reason=reason)],
                 details={"errors": [error.message for error in errors[:5]]},
             )
         return self.result(
-            1.0, "output matches JSON schema", details={"parsed": parsed}
+            reason="output matches JSON schema",
+            assertions=[
+                self.assertion(
+                    "json_schema", True, reason="output matches JSON schema"
+                )
+            ],
+            details={"parsed": parsed},
         )
 
 
@@ -93,6 +104,9 @@ class ToolCallGrader(BaseGrader):
 
     type = "tool_call"
 
+    def _default_assertion_mode(self, config: GraderConfig) -> str:
+        return "weighted"
+
     async def evaluate(self, context: EvalContext) -> GraderResult:
         expected = self.config.params.get("expected_tools")
         if expected is None:
@@ -100,8 +114,13 @@ class ToolCallGrader(BaseGrader):
         if expected is None:
             expected = context.task.metadata.get("expected_tool")
         if expected is None:
+            reason = "no expected tool calls for this sample"
             return self.result(
-                1.0, "no expected tool calls for this sample", passed=True
+                reason=reason,
+                assertions=[
+                    self.assertion("expected_tools", True, reason=reason)
+                ],
+                details={},
             )
         expected_tools = (
             [str(expected)]
@@ -110,15 +129,19 @@ class ToolCallGrader(BaseGrader):
         )
         expected_tools = [item for item in expected_tools if item]
         if not expected_tools:
+            reason = "no expected tool calls for this sample"
             return self.result(
-                1.0, "no expected tool calls for this sample", passed=True
+                reason=reason,
+                assertions=[
+                    self.assertion("expected_tools", True, reason=reason)
+                ],
+                details={},
             )
 
         mode = str(self.config.params.get("mode", "all")).lower()
         if mode not in {"all", "any", "sequence"}:
             raise ConfigError("tool_call.params.mode must be all, any or sequence")
 
-        # Read TOOL steps from unified Trace
         tool_steps = [s for s in context.result.trace.steps if s.kind == "TOOL"]
         successful_names = [s.name for s in tool_steps if s.error is None]
         actual_names = [s.name for s in tool_steps]
@@ -158,10 +181,7 @@ class ToolCallGrader(BaseGrader):
         arguments_ok = True
         for tool_name, expected_args in expected_arguments.items():
             candidates = [s for s in tool_steps if s.name == tool_name]
-            matched_inputs = [
-                _decode_json_string(call.input)
-                for call in candidates
-            ]
+            matched_inputs = [_decode_json_string(call.input) for call in candidates]
             ok = any(
                 isinstance(call_input, dict)
                 and all(
@@ -180,6 +200,53 @@ class ToolCallGrader(BaseGrader):
                 }
             )
 
+        assertions = []
+        if expected_arguments:
+            tool_weight = 0.5 / len(expected_tools)
+            argument_weight = 0.5 / len(expected_arguments)
+        else:
+            tool_weight = 1.0 / len(expected_tools)
+            argument_weight = 0.0
+
+        if mode == "sequence":
+            cursor = 0
+            passed_tools: set[int] = set()
+            for name in successful_names:
+                if cursor < len(expected_tools) and name == expected_tools[cursor]:
+                    passed_tools.add(cursor)
+                    cursor += 1
+            for index, tool_name in enumerate(expected_tools):
+                ok = index in passed_tools
+                assertions.append(
+                    self.assertion(
+                        f"tool:{tool_name}",
+                        ok,
+                        weight=tool_weight,
+                        reason="called in order" if ok else "not matched in sequence",
+                    )
+                )
+        else:
+            for tool_name in expected_tools:
+                ok = tool_name in successful_names
+                assertions.append(
+                    self.assertion(
+                        f"tool:{tool_name}",
+                        ok,
+                        weight=tool_weight,
+                        reason="called" if ok else "not called",
+                    )
+                )
+        for check in argument_checks:
+            ok = bool(check["passed"])
+            assertions.append(
+                self.assertion(
+                    f"arguments:{check['tool']}",
+                    ok,
+                    weight=argument_weight,
+                    reason="arguments matched" if ok else "arguments did not match",
+                )
+            )
+
         if expected_arguments:
             score = (name_score + (1.0 if arguments_ok else 0.0)) / 2
             passed = names_ok and arguments_ok
@@ -193,20 +260,24 @@ class ToolCallGrader(BaseGrader):
             else f"missing expected tool calls: {missing}"
             + ("" if arguments_ok else "; tool arguments did not match")
         )
-        return self.result(
-            score,
-            reason,
-            details={
-                "expected_tools": expected_tools,
-                "actual_tools": actual_names,
-                "successful_tools": successful_names,
-                "matched": matched_names,
-                "missing": missing,
-                "mode": mode,
-                "argument_checks": argument_checks,
-            },
-            passed=passed,
-        )
+        details = {
+            "expected_tools": expected_tools,
+            "actual_tools": actual_names,
+            "successful_tools": successful_names,
+            "matched": matched_names,
+            "missing": missing,
+            "mode": mode,
+            "argument_checks": argument_checks,
+        }
+        if not self.assertion_mode_explicit:
+            return self.result(
+                score,
+                reason,
+                assertions=assertions,
+                details=details,
+                passed=passed,
+            )
+        return self.result(reason=reason, assertions=assertions, details=details)
 
 
 class RetrievalHitGrader(BaseGrader):
@@ -214,6 +285,9 @@ class RetrievalHitGrader(BaseGrader):
 
     type = "retrieval_hit"
     default_threshold = 1.0
+
+    def _default_assertion_mode(self, config: GraderConfig) -> str:
+        return "mean"
 
     async def evaluate(self, context: EvalContext) -> GraderResult:
         expected = (
@@ -224,21 +298,27 @@ class RetrievalHitGrader(BaseGrader):
         if expected is None and isinstance(context.task.expected, list):
             expected = context.task.expected
         if expected is None:
-            return self.result(0.0, "sample has no expected_doc_ids")
+            reason = "sample has no expected_doc_ids"
+            return self.result(
+                reason=reason,
+                assertions=[self.assertion("expected_doc_ids", False, reason=reason)],
+            )
         expected_ids = (
             [str(expected)]
             if isinstance(expected, str)
             else [str(item) for item in expected]
         )
         if not expected_ids:
-            return self.result(0.0, "expected_doc_ids is empty")
+            reason = "expected_doc_ids is empty"
+            return self.result(
+                reason=reason,
+                assertions=[self.assertion("expected_doc_ids", False, reason=reason)],
+            )
 
-        # Read RETRIEVER steps from unified Trace
         limit = self.config.params.get("k")
         retriever_steps = [s for s in context.result.trace.steps if s.kind == "RETRIEVER"]
         retrieved_ids: list[str] = []
         for step in retriever_steps:
-            # step.output could be a list of docs, or attributes["doc_ids"]
             if isinstance(step.output, list):
                 for item in step.output:
                     if isinstance(item, dict) and "id" in item:
@@ -255,15 +335,22 @@ class RetrievalHitGrader(BaseGrader):
 
         hits = [doc_id for doc_id in expected_ids if doc_id in retrieved_ids]
         recall = len(hits) / len(expected_ids)
+        assertions = [
+            self.assertion(
+                f"doc:{doc_id}",
+                doc_id in hits,
+                reason="retrieved" if doc_id in hits else "not retrieved",
+            )
+            for doc_id in expected_ids
+        ]
         return self.result(
-            recall,
-            f"retrieved {len(hits)}/{len(expected_ids)} expected documents",
+            reason=f"retrieved {len(hits)}/{len(expected_ids)} expected documents",
+            assertions=assertions,
             details={
                 "expected_doc_ids": expected_ids,
                 "retrieved_doc_ids": retrieved_ids,
                 "hits": hits,
             },
-            passed=recall >= self.threshold,
         )
 
 
@@ -275,7 +362,11 @@ class NumericGrader(BaseGrader):
         try:
             expected_number = float(expected)
         except (TypeError, ValueError):
-            return self.result(0.0, f"expected value {expected!r} is not numeric")
+            reason = f"expected value {expected!r} is not numeric"
+            return self.result(
+                reason=reason,
+                assertions=[self.assertion("numeric_match", False, reason=reason)],
+            )
         tolerance = float(self.config.params.get("tolerance", 1e-6))
         numbers = [
             float(match) for match in _NUMBER_RE.findall(context.result.output or "")
@@ -289,15 +380,17 @@ class NumericGrader(BaseGrader):
             None,
         )
         passed = matched is not None
-        return self.result(
-            1.0 if passed else 0.0,
+        reason = (
             f"found expected number {expected_number}"
             if passed
-            else f"expected {expected_number}, found {numbers}",
+            else f"expected {expected_number}, found {numbers}"
+        )
+        return self.result(
+            reason=reason,
+            assertions=[self.assertion("numeric_match", passed, reason=reason)],
             details={
                 "expected": expected_number,
                 "numbers": numbers,
                 "tolerance": tolerance,
             },
-            passed=passed,
         )

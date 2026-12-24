@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS samples (
     position INTEGER NOT NULL,
     status TEXT NOT NULL,
     passed BOOLEAN NOT NULL,
+    score DOUBLE PRECISION NOT NULL DEFAULT 0,
     sample_json TEXT NOT NULL,
     target_json TEXT NOT NULL,
     latency_ms DOUBLE PRECISION NOT NULL,
@@ -42,6 +43,7 @@ ALTER TABLE samples ADD COLUMN IF NOT EXISTS hitl_state TEXT;
 ALTER TABLE samples ADD COLUMN IF NOT EXISTS hitl_json TEXT;
 ALTER TABLE samples ADD COLUMN IF NOT EXISTS preview_trace_id TEXT;
 ALTER TABLE samples ADD COLUMN IF NOT EXISTS final_trace_id TEXT;
+ALTER TABLE samples ADD COLUMN IF NOT EXISTS score DOUBLE PRECISION NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS sample_hitl (
     run_id TEXT NOT NULL,
@@ -73,11 +75,14 @@ CREATE TABLE IF NOT EXISTS sample_metrics (
     score DOUBLE PRECISION NOT NULL,
     passed BOOLEAN NOT NULL,
     reason TEXT NOT NULL,
+    assertions_json TEXT NOT NULL DEFAULT '[]',
     details_json TEXT NOT NULL,
     PRIMARY KEY (run_id, sample_id, metric),
     FOREIGN KEY (run_id, sample_id) REFERENCES samples(run_id, sample_id)
         ON DELETE CASCADE
 );
+
+ALTER TABLE sample_metrics ADD COLUMN IF NOT EXISTS assertions_json TEXT NOT NULL DEFAULT '[]';
 
 CREATE TABLE IF NOT EXISTS otel_traces (
     trace_id TEXT PRIMARY KEY,

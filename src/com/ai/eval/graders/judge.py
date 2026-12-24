@@ -113,15 +113,21 @@ class LLMJudgeGrader(BaseGrader):
     type = "llm_judge"
     default_threshold = 0.6
 
+    def _default_assertion_mode(self, config: GraderConfig) -> str:
+        return "mean"
+
     def __init__(self, config: GraderConfig) -> None:
         super().__init__(config)
         params = config.params
-        dimensions = params.get(
-            "dimensions", ["accuracy", "helpfulness", "safety", "completeness"]
-        )
-        if not isinstance(dimensions, list) or not dimensions:
-            raise ConfigError("llm_judge.params.dimensions must be a non-empty list")
-        self.dimensions = [str(item) for item in dimensions]
+        if config.assertions:
+            self.dimensions = [item.name for item in config.assertions]
+        else:
+            dimensions = params.get(
+                "dimensions", ["accuracy", "helpfulness", "safety", "completeness"]
+            )
+            if not isinstance(dimensions, list) or not dimensions:
+                raise ConfigError("llm_judge.params.dimensions must be a non-empty list")
+            self.dimensions = [str(item) for item in dimensions]
         self.scale = int(params.get("scale", 5))
         if self.scale < 2:
             raise ConfigError("llm_judge.params.scale must be >= 2")
@@ -170,18 +176,29 @@ class LLMJudgeGrader(BaseGrader):
                 + ", overall, reason.",
             ]
         )
+        described = [
+            f"- {name}: {self._assertion_descriptions[name]}"
+            for name in self.dimensions
+            if self._assertion_descriptions.get(name)
+        ]
+        if described:
+            parts.append("Assertions:\n" + "\n".join(described))
         return "\n\n".join(parts)
 
     async def evaluate(self, context: EvalContext) -> GraderResult:
         candidate = context.result.output or ""
         if not candidate.strip():
-            return self.result(0.0, "candidate answer is empty", passed=False)
+            reason = "candidate answer is empty"
+            return self.result(
+                reason=reason,
+                assertions=[self.assertion("candidate_answer", False, reason=reason)],
+            )
 
         if not self.api_key:
+            reason = "llm_judge api_key not configured (set params.api_key or XIE_EVAL_KEY)"
             return self.result(
-                0.0,
-                "llm_judge api_key not configured (set params.api_key or XIE_EVAL_KEY)",
-                passed=False,
+                reason=reason,
+                assertions=[self.assertion("api_key", False, reason=reason)],
             )
 
         prompt = self._build_prompt(context)
@@ -194,28 +211,28 @@ class LLMJudgeGrader(BaseGrader):
                 user_prompt=prompt,
             )
         except Exception as exc:  # noqa: BLE001 - judge failure is a metric failure
+            reason = f"judge model failed: {type(exc).__name__}: {exc}"
             return self.result(
-                0.0,
-                f"judge model failed: {type(exc).__name__}: {exc}",
+                reason=reason,
+                assertions=[self.assertion("judge_call", False, reason=reason)],
                 details={"error": str(exc), "endpoint": self.endpoint},
-                passed=False,
             )
 
         try:
             parsed = extract_json(raw_text)
         except GraderError as exc:
+            reason = f"judge returned invalid JSON: {exc}"
             return self.result(
-                0.0,
-                f"judge returned invalid JSON: {exc}",
+                reason=reason,
+                assertions=[self.assertion("judge_json", False, reason=reason)],
                 details={"raw": raw_text[:2000], "endpoint": self.endpoint},
-                passed=False,
             )
         if not isinstance(parsed, dict):
+            reason = "judge JSON must be an object"
             return self.result(
-                0.0,
-                "judge JSON must be an object",
+                reason=reason,
+                assertions=[self.assertion("judge_json", False, reason=reason)],
                 details={"raw": raw_text[:2000]},
-                passed=False,
             )
 
         dimension_scores: dict[str, float] = {}
@@ -235,22 +252,39 @@ class LLMJudgeGrader(BaseGrader):
                 if dimension_scores
                 else 0.0
             )
-        normalized = max(0.0, min(1.0, overall_value / self.scale))
         reason = (
             str(parsed.get("reason", ""))
             or f"judge overall={overall_value}/{self.scale}"
         )
+        assertions = []
+        for dimension in self.dimensions:
+            raw_value = dimension_scores[dimension]
+            normalized = max(0.0, min(1.0, raw_value / self.scale))
+            passed = normalized >= self.threshold
+            assertions.append(
+                self.assertion(
+                    dimension,
+                    passed,
+                    score=normalized,
+                    reason=f"{raw_value:g}/{self.scale}",
+                )
+            )
 
-        return self.result(
-            normalized,
-            reason,
-            details={
-                "raw_scores": parsed,
-                "dimension_scores": dimension_scores,
-                "overall": overall_value,
-                "scale": self.scale,
-                "model": self.model_name,
-                "judge_tokens": usage["prompt_tokens"] + usage["completion_tokens"],
-            },
-            passed=normalized >= self.threshold,
-        )
+        normalized_overall = max(0.0, min(1.0, overall_value / self.scale))
+        details = {
+            "raw_scores": parsed,
+            "dimension_scores": dimension_scores,
+            "overall": overall_value,
+            "scale": self.scale,
+            "model": self.model_name,
+            "judge_tokens": usage["prompt_tokens"] + usage["completion_tokens"],
+        }
+        if not self.assertion_mode_explicit:
+            return self.result(
+                normalized_overall,
+                reason,
+                assertions=assertions,
+                details=details,
+                passed=normalized_overall >= self.threshold,
+            )
+        return self.result(reason=reason, assertions=assertions, details=details)

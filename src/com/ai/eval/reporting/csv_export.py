@@ -62,6 +62,9 @@ def render_metrics_csv(results: list[TrialResult]) -> str:
         "score",
         "passed",
         "reason",
+        "assertions_passed",
+        "assertions_total",
+        "assertions",
         "details",
     ]
     writer = csv.DictWriter(buffer, fieldnames=fieldnames)
@@ -76,6 +79,15 @@ def render_metrics_csv(results: list[TrialResult]) -> str:
                     "score": f"{metric.score:.6f}",
                     "passed": "yes" if metric.passed else "no",
                     "reason": metric.reason,
+                    "assertions_passed": sum(
+                        1 for assertion in metric.assertions if assertion.passed
+                    ),
+                    "assertions_total": len(metric.assertions),
+                    "assertions": json.dumps(
+                        [assertion.model_dump(mode="json") for assertion in metric.assertions],
+                        ensure_ascii=False,
+                        default=str,
+                    ),
                     "details": json.dumps(
                         metric.details, ensure_ascii=False, default=str
                     ),

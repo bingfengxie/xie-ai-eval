@@ -11,6 +11,16 @@ from .status import SampleStatus
 from .trace import AgentRunResult
 
 
+class AssertionResult(BaseModel):
+    """One Assertion's verdict inside a Grader result."""
+
+    name: str
+    passed: bool
+    score: float = 0.0
+    weight: float = 1.0
+    reason: str = ""
+
+
 class GraderResult(BaseModel):
     """One Grader's verdict on one Trial."""
 
@@ -19,6 +29,7 @@ class GraderResult(BaseModel):
     score: float = 0.0
     passed: bool = False
     reason: str = ""
+    assertions: list[AssertionResult] = Field(default_factory=list)
     details: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -27,6 +38,7 @@ class TrialResult(BaseModel):
     agent_harness: AgentRunResult
     metrics: list[GraderResult] = Field(default_factory=list)
     passed: bool = False
+    score: float = 0.0
 
     @property
     def status(self) -> SampleStatus:

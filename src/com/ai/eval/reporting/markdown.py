@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 from ..domain import EvaluationRun, TrialResult
-from .formatting import fmt_time, md_cell, pct, score, trace_lines, truncate_text
+from .formatting import (
+    failed_assertion_names,
+    fmt_time,
+    md_cell,
+    pct,
+    score,
+    trace_lines,
+    truncate_text,
+)
 
 
 def render_markdown(run: EvaluationRun, results: list[TrialResult]) -> str:
@@ -43,14 +51,15 @@ def render_markdown(run: EvaluationRun, results: list[TrialResult]) -> str:
     lines.append("## Metrics")
     lines.append("")
     lines.append(
-        "| Metric | Grader | Required | Count | Passed | Pass rate | Mean score |"
+        "| Metric | Grader | Required | Count | Passed | Pass rate | Mean score | Assertions |"
     )
-    lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: |")
+    lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |")
     for metric in summary.metrics:
         lines.append(
             f"| {md_cell(metric.metric)} | {md_cell(metric.grader)} | "
             f"{'yes' if metric.required else 'no'} | {metric.count} | {metric.passed} | "
-            f"{pct(metric.pass_rate)} | {score(metric.mean_score)} |"
+            f"{pct(metric.pass_rate)} | {score(metric.mean_score)} | "
+            f"{metric.assertions_passed}/{metric.assertions_total} |"
         )
     lines.append("")
 
@@ -119,6 +128,12 @@ def render_markdown(run: EvaluationRun, results: list[TrialResult]) -> str:
         if failed_metrics:
             lines.append(
                 f"- Failed metrics: {', '.join(f'`{name}`' for name in failed_metrics)}"
+            )
+        failed_assertions = failed_assertion_names(trial)
+        if failed_assertions:
+            lines.append(
+                "- Failed assertions: "
+                + ", ".join(f"`{name}`" for name in failed_assertions)
             )
         lines.append("- Trace:")
         lines.append("")

@@ -209,13 +209,61 @@ class AgentHarnessConfig(_StrictModel):
         return opts
 
 
+class AssertionConfig(_StrictModel):
+    name: str
+    description: str = ""
+    weight: float = Field(default=1.0, gt=0)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("name")
+    @classmethod
+    def _name_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("assertion name must not be empty")
+        return value.strip()
+
+
 class GraderConfig(_StrictModel):
     type: str
     name: str | None = None
     weight: float = Field(default=1.0, gt=0)
     required: bool = True
     threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    assertion_mode: Literal["all", "any", "weighted", "mean"] = "all"
+    assertions: list[AssertionConfig] = Field(default_factory=list)
     params: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("assertions", mode="before")
+    @classmethod
+    def _coerce_assertions(cls, value: Any) -> Any:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise ValueError("assertions must be a list")
+        coerced: list[Any] = []
+        for item in value:
+            if isinstance(item, str):
+                coerced.append({"name": item})
+            elif isinstance(item, dict):
+                coerced.append(item)
+            else:
+                raise ValueError("assertions entries must be strings or mappings")
+        return coerced
+
+
+class ScoringConfig(_StrictModel):
+    mode: Literal["binary", "weighted", "hybrid"] = "binary"
+    threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def _check_threshold(self) -> ScoringConfig:
+        if self.mode in {"weighted", "hybrid"} and self.threshold is None:
+            raise ValueError(
+                "scoring.threshold is required when scoring.mode is weighted or hybrid"
+            )
+        if self.mode == "binary" and self.threshold is not None:
+            raise ValueError("scoring.threshold is not used with binary mode")
+        return self
 
 
 class AlertingConfig(_StrictModel):
@@ -251,6 +299,7 @@ class EvaluationSuiteConfig(_StrictModel):
     retries: RetryConfig = Field(default_factory=RetryConfig)
     concurrency: ConcurrencyConfig = Field(default_factory=ConcurrencyConfig)
     alerting: AlertingConfig = Field(default_factory=AlertingConfig)
+    scoring: ScoringConfig = Field(default_factory=ScoringConfig)
     output_dir: str = "runs"
     priority: int = Field(default=5, ge=0, le=100)
     tags: list[str] = Field(default_factory=list)

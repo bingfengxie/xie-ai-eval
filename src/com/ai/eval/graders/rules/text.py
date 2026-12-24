@@ -17,7 +17,11 @@ class ExactMatchGrader(BaseGrader):
     async def evaluate(self, context: EvalContext) -> GraderResult:
         expected = context.expected
         if expected is None:
-            return self.result(0.0, "sample has no expected value")
+            reason = "sample has no expected value"
+            return self.result(
+                reason=reason,
+                assertions=[self.assertion("exact_match", False, reason=reason)],
+            )
         alternatives = expected if isinstance(expected, list) else [expected]
         params = self.config.params
         candidates = [
@@ -36,23 +40,33 @@ class ExactMatchGrader(BaseGrader):
             strip_punctuation=bool(params.get("strip_punctuation", False)),
         )
         passed = actual in candidates
-        return self.result(
-            1.0 if passed else 0.0,
+        reason = (
             "exact match"
             if passed
-            else f"expected one of {candidates}, got {actual!r}",
+            else f"expected one of {candidates}, got {actual!r}"
+        )
+        return self.result(
+            reason=reason,
+            assertions=[self.assertion("exact_match", passed, reason=reason)],
             details={"expected": candidates, "actual": actual},
-            passed=passed,
         )
 
 
 class ContainsGrader(BaseGrader):
     type = "contains"
 
+    def _default_assertion_mode(self, config: GraderConfig) -> str:
+        mode = str(config.params.get("mode", "all")).lower()
+        return "any" if mode == "any" else "all"
+
     async def evaluate(self, context: EvalContext) -> GraderResult:
         expected = context.expected
         if expected is None:
-            return self.result(0.0, "sample has no expected value")
+            reason = "sample has no expected value"
+            return self.result(
+                reason=reason,
+                assertions=[self.assertion("expected", False, reason=reason)],
+            )
         raw_values = expected if isinstance(expected, list) else [expected]
         # An expected item may be a plain fragment or a list of equivalent
         # alternatives, e.g. ``"0.7"`` vs ``"7 折"``.  A group counts as
@@ -67,7 +81,11 @@ class ContainsGrader(BaseGrader):
             if alternatives:
                 groups.append(alternatives)
         if not groups:
-            return self.result(0.0, "expected value is empty")
+            reason = "expected value is empty"
+            return self.result(
+                reason=reason,
+                assertions=[self.assertion("expected", False, reason=reason)],
+            )
 
         params = self.config.params
         mode = str(params.get("mode", "all")).lower()
@@ -89,6 +107,20 @@ class ContainsGrader(BaseGrader):
             for alternatives, ok in zip(groups, matches)
             if not ok
         ]
+        assertions = []
+        for index, (alternatives, ok) in enumerate(zip(groups, matches), start=1):
+            label = (
+                alternatives[0]
+                if len(alternatives) == 1
+                else " / ".join(alternatives)
+            )
+            assertions.append(
+                self.assertion(
+                    label,
+                    ok,
+                    reason=f"fragment {index} matched" if ok else f"fragment {index} missing",
+                )
+            )
         if mode == "any":
             score = 1.0 if matched else 0.0
             passed = matched > 0
@@ -106,8 +138,8 @@ class ContainsGrader(BaseGrader):
                 else f"missing fragments: {missing}"
             )
         return self.result(
-            score,
-            reason,
+            reason=reason,
+            assertions=assertions,
             details={
                 "expected": [
                     alternatives[0] if len(alternatives) == 1 else alternatives
@@ -117,7 +149,6 @@ class ContainsGrader(BaseGrader):
                 "missing": missing,
                 "mode": mode,
             },
-            passed=passed,
         )
 
 
@@ -142,12 +173,13 @@ class RegexGrader(BaseGrader):
 
     async def evaluate(self, context: EvalContext) -> GraderResult:
         match = self._regex.search(context.result.output or "")
+        passed = bool(match)
+        reason = "pattern matched" if passed else "pattern not found"
         return self.result(
-            1.0 if match else 0.0,
-            "pattern matched" if match else "pattern not found",
+            reason=reason,
+            assertions=[self.assertion("pattern_matches", passed, reason=reason)],
             details={
                 "pattern": self._regex.pattern,
                 "match": match.group(0) if match else None,
             },
-            passed=bool(match),
         )

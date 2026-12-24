@@ -13,6 +13,8 @@ from ..datasets import dataset_fingerprint, load_dataset
 from ..domain import HitlInfo, EvaluationRun, TrialResult
 from ..errors import EvalError
 from ..graders import create_graders
+from ..graders.resolution import graders_for_task
+from ..graders.scoring import compute_task_score
 from ..execution import (
     ExecutionEngine,
     PriorityScheduler,
@@ -164,6 +166,7 @@ class EvalPlatform:
             retries=config.retries,
             concurrency=config.concurrency,
             progress=progress,
+            scoring=config.scoring,
         )
         engine.run_id = run_id
 
@@ -501,20 +504,21 @@ class EvalPlatform:
                             agent_name=run.target_name,
                             hitl_chain=chain,
                         )
+                        task_graders = graders_for_task(graders, result.task)
                         metrics = await evaluate_metrics(
-                            result.task, new_agent_run, graders
+                            result.task, new_agent_run, task_graders
                         )
-                        required = [
-                            metric
-                            for metric, grader in zip(metrics, graders)
-                            if grader.required
-                        ]
-                        passed = all(metric.passed for metric in required)
+                        passed, score = compute_task_score(
+                            metrics,
+                            [g.config for g in task_graders],
+                            config.scoring,
+                        )
                         results[index] = TrialResult(
                             task=result.task,
                             agent_harness=new_agent_run,
                             metrics=metrics,
                             passed=passed,
+                            score=score,
                         )
                         reconciled += 1
                         changed = True

@@ -155,3 +155,24 @@ def test_metric_metas_from_config() -> None:
     assert metas[0].weight == 2.0
     assert metas[1].required is False
     assert metas[1].grader == "llm_judge"
+
+
+def test_build_summary_counts_assertions() -> None:
+    from com.ai.eval.domain import AssertionResult
+
+    metric = GraderResult(
+        grader="contains",
+        metric="answer",
+        score=0.5,
+        passed=False,
+        assertions=[
+            AssertionResult(name="Paris", passed=True, score=1.0),
+            AssertionResult(name="France", passed=False, score=0.0),
+        ],
+    )
+    summary = build_summary(
+        [_result("s1", passed=False, metrics=[metric])],
+        [MetricMeta(metric="answer", grader="contains")],
+    )
+    assert summary.metrics[0].assertions_total == 2
+    assert summary.metrics[0].assertions_passed == 1

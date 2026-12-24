@@ -4,6 +4,7 @@ from .loader import load_suite_config, load_suite_config_from_dict
 from .models import (
     AgentHarnessConfig,
     AlertingConfig,
+    AssertionConfig,
     BudgetConfig,
     ConcurrencyConfig,
     DatasetConfig,
@@ -15,12 +16,14 @@ from .models import (
     OtelCorrelationConfig,
     OtelReceiverConfig,
     RetryConfig,
+    ScoringConfig,
 )
 from .redaction import redact_config
 
 __all__ = [
     "AgentHarnessConfig",
     "AlertingConfig",
+    "AssertionConfig",
     "BudgetConfig",
     "ConcurrencyConfig",
     "DatasetConfig",
@@ -32,6 +35,7 @@ __all__ = [
     "OtelCorrelationConfig",
     "OtelReceiverConfig",
     "RetryConfig",
+    "ScoringConfig",
     "load_suite_config",
     "load_suite_config_from_dict",
     "redact_config",

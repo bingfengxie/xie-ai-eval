@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from ..domain import TrialResult
+from .formatting import failed_assertion_entries
 
 
 def export_badcases(
@@ -37,6 +38,16 @@ def export_badcases(
             "passed": trial.passed,
             "failed_metrics": [
                 metric.metric for metric in trial.metrics if not metric.passed
+            ],
+            "failed_assertions": [
+                {
+                    "metric": metric_name,
+                    "name": assertion.name,
+                    "passed": assertion.passed,
+                    "score": assertion.score,
+                    "reason": assertion.reason,
+                }
+                for metric_name, assertion in failed_assertion_entries(trial)
             ],
             "metrics": [metric.model_dump(mode="json") for metric in trial.metrics],
             "trace": trial.agent_harness.trace.model_dump(mode="json"),

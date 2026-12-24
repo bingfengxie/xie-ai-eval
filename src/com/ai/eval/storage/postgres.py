@@ -26,6 +26,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 
 from ..domain import (
+    AssertionResult,
     Task,
     HitlInfo,
     GraderResult,
@@ -192,11 +193,12 @@ class PostgresStore:
                     self._conn.execute(
                         """
                         INSERT INTO samples
-                            (run_id, sample_id, position, status, passed, sample_json,
-                             target_json, latency_ms, tokens, cost_usd, error,
-                             hitl_state, hitl_json, preview_trace_id, final_trace_id)
+                            (run_id, sample_id, position, status, passed, score,
+                             sample_json, target_json, latency_ms, tokens, cost_usd,
+                             error, hitl_state, hitl_json, preview_trace_id,
+                             final_trace_id)
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                                %s, %s, %s, %s)
+                                %s, %s, %s, %s, %s)
                         """,
                         (
                             run.id,
@@ -204,6 +206,7 @@ class PostgresStore:
                             position,
                             target.status,
                             trial_result.passed,
+                            trial_result.score,
                             self._dump(trial_result.task),
                             self._dump(target),
                             target.latency_ms,
@@ -272,8 +275,8 @@ class PostgresStore:
                             """
                             INSERT INTO sample_metrics
                                 (run_id, sample_id, position, evaluator, metric,
-                                 score, passed, reason, details_json)
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                 score, passed, reason, assertions_json, details_json)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                             """,
                             (
                                 run.id,
@@ -284,6 +287,14 @@ class PostgresStore:
                                 metric.score,
                                 metric.passed,
                                 metric.reason,
+                                json.dumps(
+                                    [
+                                        assertion.model_dump(mode="json")
+                                        for assertion in metric.assertions
+                                    ],
+                                    ensure_ascii=False,
+                                    default=str,
+                                ),
                                 json.dumps(
                                     metric.details, ensure_ascii=False, default=str
                                 ),
@@ -344,6 +355,10 @@ class PostgresStore:
                     score=row["score"],
                     passed=bool(row["passed"]),
                     reason=row["reason"],
+                    assertions=[
+                        AssertionResult.model_validate(item)
+                        for item in json.loads(row.get("assertions_json") or "[]")
+                    ],
                     details=json.loads(row["details_json"] or "{}"),
                 )
             )
@@ -383,6 +398,7 @@ class PostgresStore:
                     agent_harness=agent_run,
                     metrics=graders_by_trial.get(row["sample_id"], []),
                     passed=bool(row["passed"]),
+                    score=float(row.get("score") or 0.0),
                 )
             )
         return results

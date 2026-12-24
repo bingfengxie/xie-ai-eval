@@ -6,7 +6,7 @@ import html
 from datetime import datetime
 from typing import Any
 
-from ..domain import TrialResult
+from ..domain import AssertionResult, TrialResult
 
 
 def fmt_time(timestamp: float | None) -> str:
@@ -77,3 +77,22 @@ def delta_text(value: float | None, *, percent: bool = False) -> str:
     if value is None:
         return "-"
     return f"{value:+.2%}" if percent else f"{value:+.4f}"
+
+
+def failed_assertion_entries(
+    trial: TrialResult,
+) -> list[tuple[str, AssertionResult]]:
+    """Return ``(metric_name, AssertionResult)`` for every failed Assertion."""
+    return [
+        (metric.metric, assertion)
+        for metric in trial.metrics
+        for assertion in metric.assertions
+        if not assertion.passed
+    ]
+
+
+def failed_assertion_names(trial: TrialResult) -> list[str]:
+    return [
+        f"{metric}/{assertion.name}"
+        for metric, assertion in failed_assertion_entries(trial)
+    ]

@@ -6,15 +6,18 @@ import asyncio
 import logging
 from collections.abc import Callable
 
-from ..config import BudgetConfig, ConcurrencyConfig, RetryConfig
+from ..config import BudgetConfig, ConcurrencyConfig, RetryConfig, ScoringConfig
 from ..domain import (
-    Task,
-    GraderResult,
-    TrialResult,
     AgentRunResult,
+    AssertionResult,
+    GraderResult,
+    Task,
     Transcript,
+    TrialResult,
 )
 from ..graders.base import BaseGrader, EvalContext
+from ..graders.resolution import graders_for_task
+from ..graders.scoring import compute_task_score
 from ..logging_setup import reset_run_id, reset_trace_id, set_run_id, set_trace_id
 from ..agent_harness.base import AgentHarness
 from .budget import BudgetTracker
@@ -37,6 +40,7 @@ class ExecutionEngine:
         retries: RetryConfig | None = None,
         concurrency: ConcurrencyConfig | None = None,
         progress: ProgressCallback | None = None,
+        scoring: ScoringConfig | None = None,
     ) -> None:
         self.agent_harness = agent_harness
         self.graders = graders
@@ -44,7 +48,11 @@ class ExecutionEngine:
         self.retry_config = retries or RetryConfig()
         self.concurrency = concurrency or ConcurrencyConfig()
         self.progress = progress
+        self.scoring = scoring or ScoringConfig()
         self.run_id = ""
+
+    def _graders_for_task(self, task: Task) -> list[BaseGrader]:
+        return graders_for_task(self.graders, task)
 
     async def run(self, tasks: list[Task]) -> list[TrialResult]:
         token = set_run_id(self.run_id)
@@ -117,6 +125,7 @@ class ExecutionEngine:
     async def _run_task(
         self, task: Task, budget: BudgetTracker
     ) -> TrialResult:
+        task_graders = self._graders_for_task(task)
         attempts = 0
         last_result: AgentRunResult | None = None
         prompt_tokens = completion_tokens = total_tokens = 0
@@ -217,24 +226,19 @@ class ExecutionEngine:
                 passed=False,
             )
 
-        metrics = await self._evaluate(task, last_result)
-        required = [
-            metric
-            for metric, evaluator in zip(metrics, self.graders)
-            if evaluator.required
-        ]
-        passed = all(metric.passed for metric in required)
+        metrics = await evaluate_metrics(task, last_result, task_graders)
+        passed, score = compute_task_score(
+            metrics,
+            [grader.config for grader in task_graders],
+            self.scoring,
+        )
         return TrialResult(
             task=task,
             agent_harness=last_result,
             metrics=metrics,
             passed=passed,
+            score=score,
         )
-
-    async def _evaluate(
-        self, task: Task, result: AgentRunResult
-    ) -> list[GraderResult]:
-        return await evaluate_metrics(task, result, self.graders)
 
     @staticmethod
     def _skipped(task: Task, reason: str) -> TrialResult:
@@ -274,12 +278,21 @@ async def evaluate_metrics(
                 grader.config.type,
                 grader.metric,
             )
+            reason = f"grader error: {type(exc).__name__}: {exc}"
             return GraderResult(
                 grader=grader.config.type,
                 metric=grader.metric,
                 score=0.0,
                 passed=False,
-                reason=f"grader error: {type(exc).__name__}: {exc}",
+                reason=reason,
+                assertions=[
+                    AssertionResult(
+                        name="grader_error",
+                        passed=False,
+                        score=0.0,
+                        reason=reason,
+                    )
+                ],
                 details={"error": str(exc)},
             )
 

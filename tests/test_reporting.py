@@ -230,3 +230,33 @@ def test_markdown_handles_no_failures() -> None:
     run = _run("run-1", results)
     markdown = render_markdown(run, results)
     assert "All trials passed." in markdown
+
+
+def test_reports_and_badcases_show_assertions() -> None:
+    from com.ai.eval.domain import AssertionResult
+
+    trial = _result("s1", False)
+    trial.metrics[0].assertions = [
+        AssertionResult(name="Paris", passed=True, score=1.0),
+        AssertionResult(name="France", passed=False, score=0.0, reason="missing"),
+    ]
+    run = _run("run-assert", [trial])
+
+    markdown = render_markdown(run, [trial])
+    assert "Assertions" in markdown
+    assert "1/2" in markdown
+    assert "France" in markdown
+
+    html_report = render_html(run, [trial])
+    assert "Assertions" in html_report
+    assert "France" in html_report
+
+    metrics_csv = render_metrics_csv([trial])
+    row = next(csv.DictReader(io.StringIO(metrics_csv)))
+    assert row["assertions_passed"] == "1"
+    assert row["assertions_total"] == "2"
+    assert "France" in row["assertions"]
+
+    record = json.loads(export_badcases([trial]).strip())
+    assert record["failed_assertions"][0]["name"] == "France"
+    assert record["metrics"][0]["assertions"][1]["name"] == "France"

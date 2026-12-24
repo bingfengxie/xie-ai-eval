@@ -7,6 +7,7 @@ from typing import Any
 from ..domain import EvaluationRun, TrialResult
 from .formatting import (
     delta_text,
+    failed_assertion_names,
     fmt_time,
     html_escape,
     optional_pct,
@@ -86,6 +87,7 @@ def render_html(run: EvaluationRun, results: list[TrialResult]) -> str:
         f"<td>{metric.passed}</td>"
         f"<td>{pct(metric.pass_rate)}</td>"
         f"<td>{score(metric.mean_score)}</td>"
+        f"<td>{metric.assertions_passed}/{metric.assertions_total}</td>"
         "</tr>"
         for metric in summary.metrics
     )
@@ -138,6 +140,7 @@ def render_html(run: EvaluationRun, results: list[TrialResult]) -> str:
         failed_metrics = [
             metric.metric for metric in trial.metrics if not metric.passed
         ]
+        failed_assertions = failed_assertion_names(trial)
         trace = "\n".join(trace_lines(trial, limit=30))
         failure_html.append(
             "<details>"
@@ -153,6 +156,11 @@ def render_html(run: EvaluationRun, results: list[TrialResult]) -> str:
             + (
                 f"<p><strong>Failed metrics:</strong> {html_escape(', '.join(failed_metrics))}</p>"
                 if failed_metrics
+                else ""
+            )
+            + (
+                f"<p><strong>Failed assertions:</strong> {html_escape(', '.join(failed_assertions))}</p>"
+                if failed_assertions
                 else ""
             )
             + f"<h4>Trace</h4><pre>{html_escape(trace)}</pre></details>"
@@ -177,7 +185,7 @@ def render_html(run: EvaluationRun, results: list[TrialResult]) -> str:
 {alert_html}
 <h2>Metrics</h2>
 <table><thead><tr><th>Metric</th><th>Grader</th><th>Required</th><th>Trials</th>
-<th>Passed</th><th>Pass rate</th><th>Mean score</th></tr></thead>
+<th>Passed</th><th>Pass rate</th><th>Mean score</th><th>Assertions</th></tr></thead>
 <tbody>{metric_rows}</tbody></table>
 {hitl_html}
 <h2>Failed trials ({failure_count})</h2>

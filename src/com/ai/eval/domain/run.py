@@ -20,6 +20,8 @@ class MetricSummary(BaseModel):
     failed: int = 0
     mean_score: float = 0.0
     pass_rate: float = 0.0
+    assertions_total: int = 0
+    assertions_passed: int = 0
 
 
 class Alert(BaseModel):

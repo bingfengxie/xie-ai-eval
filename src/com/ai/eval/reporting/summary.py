@@ -99,6 +99,13 @@ def build_summary(
                     sum(metric.score for metric in values) / count if count else 0.0
                 ),
                 pass_rate=passed_count / count if count else 0.0,
+                assertions_total=sum(len(metric.assertions) for metric in values),
+                assertions_passed=sum(
+                    1
+                    for metric in values
+                    for assertion in metric.assertions
+                    if assertion.passed
+                ),
             )
         )
 
