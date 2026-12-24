@@ -9,7 +9,7 @@ from typing import Any
 from ..domain import EvaluationRun, TrialResult
 from .badcases import export_badcases
 from .compare import render_comparison_markdown
-from .csv_export import render_metrics_csv, render_trials_csv
+from .csv_export import render_metrics_csv, render_summary_csv, render_trials_csv
 from .html import render_comparison_html, render_html
 from .markdown import render_markdown
 
@@ -26,12 +26,14 @@ def write_run_artifacts(
         "report_html": run_dir / "report.html",
         "trials_csv": run_dir / "trials.csv",
         "metrics_csv": run_dir / "metrics.csv",
+        "summary_csv": run_dir / "summary.csv",
         "badcases_jsonl": run_dir / "badcases.jsonl",
     }
     artifacts["report_md"].write_text(render_markdown(run, results), encoding="utf-8")
     artifacts["report_html"].write_text(render_html(run, results), encoding="utf-8")
     artifacts["trials_csv"].write_text(render_trials_csv(results), encoding="utf-8")
     artifacts["metrics_csv"].write_text(render_metrics_csv(results), encoding="utf-8")
+    artifacts["summary_csv"].write_text(render_summary_csv(run), encoding="utf-8")
     artifacts["badcases_jsonl"].write_text(export_badcases(results), encoding="utf-8")
     return {name: str(path) for name, path in artifacts.items()}
 

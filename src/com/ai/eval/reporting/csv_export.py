@@ -6,7 +6,7 @@ import csv
 import io
 import json
 
-from ..domain import TrialResult
+from ..domain import EvaluationRun, TrialResult
 
 
 def render_trials_csv(results: list[TrialResult]) -> str:
@@ -103,4 +103,72 @@ def render_metrics_csv(results: list[TrialResult]) -> str:
                     ),
                 }
             )
+    return buffer.getvalue()
+
+
+def render_summary_csv(run: EvaluationRun) -> str:
+    """One-row aggregate summary including suite kind and pass@k / pass^k."""
+    summary = run.summary
+    if summary is None:
+        return ""
+    base_fields = [
+        "suite_kind",
+        "trial_count",
+        "succeeded",
+        "failed",
+        "skipped",
+        "pending",
+        "cancelled",
+        "passed_trials",
+        "trial_pass_rate",
+        "overall_score",
+        "task_count",
+        "task_passed",
+        "task_pass_rate",
+        "avg_latency_ms",
+        "p95_latency_ms",
+        "total_tokens",
+        "total_cost_usd",
+        "duration_s",
+    ]
+    pass_values: dict[str, object] = {}
+    for item in summary.pass_metrics:
+        pass_values.update(
+            {
+                f"pass_at_k_{item.k}": f"{item.pass_at_k:.6f}",
+                f"pass_pow_k_{item.k}": f"{item.pass_pow_k:.6f}",
+                f"pass_evaluated_tasks_{item.k}": item.evaluated_tasks,
+                f"pass_insufficient_trials_{item.k}": item.insufficient_trials,
+            }
+        )
+    fieldnames = [*base_fields, *pass_values.keys(), "alerts"]
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=fieldnames)
+    writer.writeheader()
+    row: dict[str, object] = {
+        "suite_kind": summary.kind,
+        "trial_count": summary.total,
+        "succeeded": summary.succeeded,
+        "failed": summary.failed,
+        "skipped": summary.skipped,
+        "pending": summary.pending,
+        "cancelled": summary.cancelled,
+        "passed_trials": summary.passed,
+        "trial_pass_rate": f"{summary.pass_rate:.6f}",
+        "overall_score": f"{summary.overall_score:.6f}",
+        "task_count": summary.task_count,
+        "task_passed": summary.task_passed,
+        "task_pass_rate": f"{summary.task_pass_rate:.6f}",
+        "avg_latency_ms": f"{summary.avg_latency_ms:.2f}",
+        "p95_latency_ms": f"{summary.p95_latency_ms:.2f}",
+        "total_tokens": summary.total_tokens,
+        "total_cost_usd": f"{summary.total_cost_usd:.8f}",
+        "duration_s": f"{summary.duration_s:.3f}",
+        "alerts": json.dumps(
+            [alert.model_dump(mode="json") for alert in summary.alerts],
+            ensure_ascii=False,
+        ),
+        **pass_values,
+    }
+    writer.writerow(row)
     return buffer.getvalue()

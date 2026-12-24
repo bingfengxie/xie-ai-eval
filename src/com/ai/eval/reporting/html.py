@@ -57,8 +57,9 @@ def render_html(run: EvaluationRun, results: list[TrialResult]) -> str:
         )
 
     cards = [
+        ("Suite kind", summary.kind),
         ("Trials", str(summary.total)),
-        ("Pass rate", pct(summary.pass_rate)),
+        ("Trial pass rate", pct(summary.pass_rate)),
         ("Tasks", str(summary.task_count)),
         ("Task pass rate", pct(summary.task_pass_rate)),
         ("Weighted score", score(summary.overall_score)),
@@ -243,9 +244,25 @@ def render_comparison_html(comparison: dict[str, Any]) -> str:
     summary = comparison["summary"]
 
     cards = [
-        ("Baseline pass rate", pct(base["pass_rate"])),
-        ("Candidate pass rate", pct(cand["pass_rate"])),
-        ("Pass delta", delta_text(summary["pass_rate_delta"], percent=True)),
+        (
+            "Suite kind",
+            (
+                f"{base.get('suite_kind', 'capability')} -> "
+                f"{cand.get('suite_kind', 'capability')}"
+            ),
+        ),
+        ("Baseline trial pass rate", pct(base["trial_pass_rate"])),
+        ("Candidate trial pass rate", pct(cand["trial_pass_rate"])),
+        (
+            "Trial pass delta",
+            delta_text(summary["trial_pass_rate_delta"], percent=True),
+        ),
+        ("Baseline task pass rate", pct(base["task_pass_rate"])),
+        ("Candidate task pass rate", pct(cand["task_pass_rate"])),
+        (
+            "Task pass delta",
+            delta_text(summary["task_pass_rate_delta"], percent=True),
+        ),
         ("Baseline score", score(base["overall_score"])),
         ("Candidate score", score(cand["overall_score"])),
         ("Score delta", delta_text(summary["overall_score_delta"])),
@@ -274,16 +291,49 @@ def render_comparison_html(comparison: dict[str, Any]) -> str:
         for metric in comparison["metrics"]
     )
 
+    pass_metrics_html = ""
+    pass_metrics = comparison.get("pass_metrics") or []
+    if pass_metrics:
+        pass_rows = "".join(
+            "<tr>"
+            f"<td>pass@{row['k']} / pass^{row['k']}</td>"
+            f"<td>{optional_pct(row['baseline_pass_at_k'])}</td>"
+            f"<td>{optional_pct(row['candidate_pass_at_k'])}</td>"
+            f"<td>{delta_text(row['pass_at_k_delta'], percent=True)}</td>"
+            f"<td>{optional_pct(row['baseline_pass_pow_k'])}</td>"
+            f"<td>{optional_pct(row['candidate_pass_pow_k'])}</td>"
+            f"<td>{delta_text(row['pass_pow_k_delta'], percent=True)}</td>"
+            f"<td>{row['baseline_insufficient_trials']} / "
+            f"{row['candidate_insufficient_trials']}</td>"
+            "</tr>"
+            for row in pass_metrics
+        )
+        pass_metrics_html = (
+            "<h2>pass@k / pass^k</h2>"
+            "<table><thead><tr><th>Metric</th><th>Baseline pass@k</th>"
+            "<th>Candidate pass@k</th><th>Δ pass@k</th>"
+            "<th>Baseline pass^k</th><th>Candidate pass^k</th><th>Δ pass^k</th>"
+            "<th>Insufficient trials (base / cand)</th></tr></thead>"
+            f"<tbody>{pass_rows}</tbody></table>"
+        )
+
     def section(title: str, rows: list[dict[str, Any]], *, opened: bool = False) -> str:
         if not rows:
             return f'<h2>{html_escape(title)} (0)</h2><p class="muted">None.</p>'
         blocks = []
         for row in rows[:50]:
+            base_rate = row.get("baseline_trial_pass_rate")
+            cand_rate = row.get("candidate_trial_pass_rate")
+            rate_text = (
+                f"baseline {pct(base_rate) if base_rate is not None else '-'}, "
+                f"candidate {pct(cand_rate) if cand_rate is not None else '-'}"
+            )
             blocks.append(
                 f"<details{' open' if opened else ''}>"
-                f"<summary>{html_escape(row['trial_id'])}</summary>"
+                f"<summary>{html_escape(row['task_id'])}</summary>"
                 f"<p><strong>Input:</strong><br>{html_escape(truncate_text(row.get('input'), 1200))}</p>"
                 f"<p><strong>Expected:</strong><br><code>{html_escape(truncate_text(row.get('expected'), 1200))}</code></p>"
+                f"<p><strong>Trial pass rate:</strong> {html_escape(rate_text)}</p>"
                 f"<p><strong>Baseline ({html_escape(row.get('baseline_status'))}):</strong><br>"
                 f"{html_escape(truncate_text(row.get('baseline_output'), 1600))}</p>"
                 f"<p><strong>Candidate ({html_escape(row.get('candidate_status'))}):</strong><br>"
@@ -307,13 +357,14 @@ def render_comparison_html(comparison: dict[str, Any]) -> str:
 <div class="sub">Baseline <code>{baseline_id}</code> ({html_escape(base["target_name"])})
  vs candidate <code>{candidate_id}</code> ({html_escape(cand["target_name"])})</div>
 <div class="cards">{card_html}</div>
+{pass_metrics_html}
 <h2>Metric deltas</h2>
 <table><thead><tr><th>Metric</th><th>Baseline pass</th><th>Candidate pass</th><th>Pass delta</th>
 <th>Baseline score</th><th>Candidate score</th><th>Score delta</th></tr></thead>
 <tbody>{metric_rows}</tbody></table>
-{section("Regressed trials", comparison["regressed"], opened=True)}
-{section("Improved trials", comparison["improved"], opened=True)}
-{section("Added trials", comparison["added"])}
-{section("Removed trials", comparison["removed"])}
+{section("Regressed tasks", comparison["regressed"], opened=True)}
+{section("Improved tasks", comparison["improved"], opened=True)}
+{section("Added tasks", comparison["added"])}
+{section("Removed tasks", comparison["removed"])}
 <p class="muted">Generated by xie-ai-eval. See comparison.json for the full machine-readable diff.</p>
 </div></body></html>"""

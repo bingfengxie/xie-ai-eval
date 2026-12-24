@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Literal
 
 RunStatus = Literal["pending", "running", "completed", "partial", "failed"]
+SuiteKind = Literal["capability", "regression"]
 SampleStatus = Literal[
     "success",
     "error",

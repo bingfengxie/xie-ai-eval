@@ -45,6 +45,7 @@ from ..reporting import (
     render_html,
     render_markdown,
     render_metrics_csv,
+    render_summary_csv,
     render_trials_csv,
     write_comparison_artifacts,
     write_run_artifacts,
@@ -220,6 +221,7 @@ class EvalPlatform:
                 results,
                 metric_metas_from_config(config.graders),
                 thresholds=config.alerting.thresholds,
+                kind=config.kind,
                 started_at=started_at,
                 finished_at=finished_at,
             )
@@ -353,8 +355,11 @@ class EvalPlatform:
             trials_path.write_text(render_trials_csv(results), encoding="utf-8")
             metrics_path = run_dir / "metrics.csv"
             metrics_path.write_text(render_metrics_csv(results), encoding="utf-8")
+            summary_path = run_dir / "summary.csv"
+            summary_path.write_text(render_summary_csv(run), encoding="utf-8")
             artifacts["trials_csv"] = str(trials_path)
             artifacts["metrics_csv"] = str(metrics_path)
+            artifacts["summary_csv"] = str(summary_path)
         return artifacts
 
     def compare(
@@ -614,6 +619,7 @@ class EvalPlatform:
                     results,
                     metric_metas_from_config(config.graders),
                     thresholds=config.alerting.thresholds,
+                    kind=config.kind,
                     started_at=(
                         run.summary.started_at
                         if run.summary is not None

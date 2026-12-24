@@ -6,7 +6,14 @@ import time
 from dataclasses import dataclass
 
 from ..config import GraderConfig
-from ..domain import Alert, MetricSummary, RunStatus, RunSummary, TrialResult
+from ..domain import (
+    Alert,
+    MetricSummary,
+    RunStatus,
+    RunSummary,
+    SuiteKind,
+    TrialResult,
+)
 from .pass_metrics import compute_pass_metrics
 
 
@@ -48,10 +55,13 @@ def build_summary(
     metas: list[MetricMeta],
     *,
     thresholds: dict[str, float] | None = None,
+    kind: SuiteKind = "capability",
     started_at: float | None = None,
     finished_at: float | None = None,
 ) -> RunSummary:
     thresholds = thresholds or {}
+    if not thresholds and kind == "regression":
+        thresholds = {"overall_pass_rate": 1.0}
     total = len(results)
     succeeded = sum(1 for item in results if item.agent_harness.status == "success")
     failed = sum(1 for item in results if item.agent_harness.status in {"error", "timeout"})
@@ -131,6 +141,7 @@ def build_summary(
     pass_result = compute_pass_metrics(results)
 
     summary = RunSummary(
+        kind=kind,
         total=total,
         succeeded=succeeded,
         failed=failed,

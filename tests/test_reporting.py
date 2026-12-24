@@ -7,13 +7,13 @@ import json
 import pytest
 
 from com.ai.eval.domain import (
-    Task,
-    GraderResult,
-    EvaluationRun,
-    TrialResult,
     AgentRunResult,
+    EvaluationRun,
+    GraderResult,
+    Task,
     Transcript,
     TranscriptStep,
+    TrialResult,
 )
 from com.ai.eval.reporting import (
     MetricMeta,
@@ -190,19 +190,19 @@ def test_compare_runs_classifies_changes() -> None:
     assert comparison["summary"]["improved_count"] == 1
     assert comparison["summary"]["added_count"] == 1
     assert comparison["summary"]["removed_count"] == 1
-    assert comparison["regressed"][0]["trial_id"] == "s1"
-    assert comparison["improved"][0]["trial_id"] == "s2"
+    assert comparison["regressed"][0]["task_id"] == "s1"
+    assert comparison["improved"][0]["task_id"] == "s2"
     assert comparison["metrics"][0]["pass_rate_delta"] == pytest.approx(1 / 3)
     assert comparison["summary"]["verdict"] == "neutral"
 
     markdown = render_comparison_markdown(comparison)
-    assert "Regressed trials" in markdown
-    assert "Improved trials" in markdown
+    assert "Regressed tasks" in markdown
+    assert "Improved tasks" in markdown
     assert "s1" in markdown
 
     html_report = render_comparison_html(comparison)
     assert "A/B Comparison" in html_report
-    assert "Regressed trials" in html_report
+    assert "Regressed tasks" in html_report
     assert "&lt;script&gt;alert(2)&lt;/script&gt;" in html_report
     assert "<script>alert(2)</script>" not in html_report
 
@@ -224,7 +224,7 @@ def test_compare_metric_deltas() -> None:
     assert metric["candidate_pass_rate"] == 0.5
     assert metric["pass_rate_delta"] == -0.5
     assert metric["mean_score_delta"] == -0.65
-    assert comparison["regressed"][0]["trial_id"] == "s2"
+    assert comparison["regressed"][0]["task_id"] == "s2"
 
 
 def test_markdown_handles_no_failures() -> None:

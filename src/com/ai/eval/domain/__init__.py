@@ -12,7 +12,7 @@ from .evaluation import AssertionResult, GraderResult, TrialResult, make_trial_i
 from .hitl import HitlInfo, HitlState
 from .run import Alert, EvaluationRun, MetricSummary, PassMetricSummary, RunSummary
 from .sample import Task
-from .status import RunStatus, SampleStatus
+from .status import RunStatus, SampleStatus, SuiteKind
 from .trace import AgentRunResult, Transcript, TranscriptStep
 
 __all__ = [
@@ -28,6 +28,7 @@ __all__ = [
     "RunStatus",
     "RunSummary",
     "SampleStatus",
+    "SuiteKind",
     "Task",
     "Transcript",
     "TranscriptStep",

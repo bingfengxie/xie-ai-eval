@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from .status import RunStatus
+from .status import RunStatus, SuiteKind
 
 
 class MetricSummary(BaseModel):
@@ -41,6 +41,7 @@ class Alert(BaseModel):
 
 
 class RunSummary(BaseModel):
+    kind: SuiteKind = "capability"
     total: int = 0
     succeeded: int = 0
     failed: int = 0

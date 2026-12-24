@@ -13,6 +13,8 @@ from pydantic import (
     model_validator,
 )
 
+from ..domain.status import SuiteKind
+
 
 class _StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
@@ -314,6 +316,7 @@ class EvaluationSuiteConfig(_StrictModel):
 
     name: str
     description: str = ""
+    kind: SuiteKind = "capability"
     dataset: DatasetConfig
     agent_harness: AgentHarnessConfig = Field(
         validation_alias=AliasChoices("agent_harness", "target")
