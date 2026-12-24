@@ -1,4 +1,4 @@
-"""PostgreSQL schema for runs, samples, metrics and received OTLP traces.
+"""PostgreSQL schema for runs, Trials, Grader results and received OTLP traces.
 
 Table names, columns and indexes are shared by the storage implementation in
 :mod:`com.ai.eval.storage.postgres`.
@@ -17,8 +17,8 @@ CREATE TABLE IF NOT EXISTS runs (
     error TEXT
 );
 
--- Legacy evaluation tables used sample-based keys; clear and recreate the
--- Trial-based schema (approved migration strategy: old data may be cleared).
+-- Legacy pre-Trial tables (samples/sample_metrics/sample_hitl) are removed to
+-- recreate the Trial-based schema (approved migration strategy).
 DROP TABLE IF EXISTS sample_metrics CASCADE;
 DROP TABLE IF EXISTS sample_hitl CASCADE;
 DROP TABLE IF EXISTS samples CASCADE;
@@ -106,6 +106,7 @@ CREATE TABLE IF NOT EXISTS otel_traces (
 );
 
 ALTER TABLE otel_traces ADD COLUMN IF NOT EXISTS claimed_trial_id TEXT;
+-- Legacy correlation column removed when migrating to claimed_trial_id.
 ALTER TABLE otel_traces DROP COLUMN IF EXISTS claimed_sample_id;
 
 CREATE TABLE IF NOT EXISTS otel_spans (

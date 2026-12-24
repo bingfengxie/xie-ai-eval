@@ -1,4 +1,6 @@
 > GitHub Issue: [#1](https://github.com/bingfengxie/Xie-AI-Eval/issues/1)
+>
+> Status: Implemented in M1 (tickets #2–#12).
 
 ## Problem Statement
 
@@ -31,7 +33,7 @@
 4. As an evaluation engineer, I want to override the Trial count for an individual Task via Task metadata, so that unstable Tasks can run more Trials than stable ones.
 5. As an evaluation engineer, I want every Trial to start from a clean Environment, so that shared state does not cause correlated failures or unfair advantages.
 6. As an evaluation engineer, I want infrastructure retries to remain inside a Trial and not be counted as Trials, so that non-determinism metrics reflect agent behavior rather than transient infrastructure errors.
-7. As an evaluation engineer, I want each Trial to have a stable identity `trial_id = "{task_id}#{trial_index}"`, so that transcripts, HITL sessions, grader results and OTLP traces can be joined unambiguously.
+7. As an evaluation engineer, I want each Trial to have a stable identity `trial_id = "{task_id}#trial-{trial_index}"`, so that transcripts, HITL sessions, grader results and OTLP traces can be joined unambiguously.
 8. As an evaluation engineer, I want a Task to be passed only when all of its Trials pass, so that Task-level pass rate reflects reliability.
 9. As an evaluation engineer, I want the harness to automatically compute `pass@k` and `pass^k` for `k = 1..N`, so that I can distinguish "at least one success" from "consistent success".
 10. As an evaluation engineer, I want `pass@k` / `pass^k` computed with the unbiased combinatorial estimator, so that results are correct even when more than k Trials are run.
@@ -90,7 +92,7 @@
   - `trials` defaults to 1; Task metadata may override Trial count.
   - Every Trial starts from a reset Environment and has its own Transcript, Outcome, Grader results, usage and status.
   - Infrastructure `retries` remain inside one Trial; they do not create new Trials.
-  - `trial_id = "{task_id}#{trial_index}"`; Trial index is zero-based or one-based consistently across IDs, env vars and display (decision: one-based display/index in IDs and env; persisted index integer).
+  - `trial_id = "{task_id}#trial-{trial_index}"`; Trial index is zero-based or one-based consistently across IDs, env vars and display (decision: one-based display/index in IDs and env; persisted index integer).
   - Task passes when all its Trials pass. Per-Trial pass uses Task scoring.
   - Scheduler unit is a Trial. Trials of the same Task run serially by default; `concurrency.parallel_trials: true` enables parallel Trials within a Task. Different Tasks use existing bounded concurrency.
 - **Metrics**:

@@ -26,7 +26,7 @@ def _record() -> logging.LogRecord:
         logging.INFO,
         __file__,
         1,
-        "sample processed",
+        "trial processed",
         None,
         None,
     )
@@ -37,17 +37,17 @@ def test_formatter_includes_trace_and_run_ids() -> None:
         text = _render(_record())
     assert text == (
         "INFO [com.ai.eval.execution.engine]"
-        "【trace_id=trace-1 run_id=run-1】 sample processed"
+        "【trace_id=trace-1 run_id=run-1】 trial processed"
     )
 
 
 def test_formatter_omits_missing_ids() -> None:
     assert _render(_record()) == (
-        "INFO [com.ai.eval.execution.engine] sample processed"
+        "INFO [com.ai.eval.execution.engine] trial processed"
     )
     with run_log_context("run-2"):
         text = _render(_record())
-    assert text == "INFO [com.ai.eval.execution.engine]【run_id=run-2】 sample processed"
+    assert text == "INFO [com.ai.eval.execution.engine]【run_id=run-2】 trial processed"
 
 
 def test_context_is_reset_after_scope() -> None:

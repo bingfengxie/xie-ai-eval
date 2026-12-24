@@ -1,4 +1,4 @@
-"""Text matching evaluators: exact match, contains and regex."""
+"""Text matching Graders: exact match, contains and regex."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ class ExactMatchGrader(BaseGrader):
     async def evaluate(self, context: EvalContext) -> GraderResult:
         expected = context.expected
         if expected is None:
-            reason = "sample has no expected value"
+            reason = "task has no expected value"
             return self.result(
                 reason=reason,
                 assertions=[self.assertion("exact_match", False, reason=reason)],
@@ -62,7 +62,7 @@ class ContainsGrader(BaseGrader):
     async def evaluate(self, context: EvalContext) -> GraderResult:
         expected = context.expected
         if expected is None:
-            reason = "sample has no expected value"
+            reason = "task has no expected value"
             return self.result(
                 reason=reason,
                 assertions=[self.assertion("expected", False, reason=reason)],
@@ -159,7 +159,7 @@ class RegexGrader(BaseGrader):
         super().__init__(config)
         pattern = config.params.get("pattern")
         if not isinstance(pattern, str) or not pattern:
-            raise ConfigError("regex evaluator requires params.pattern")
+            raise ConfigError("regex grader requires params.pattern")
         flags = 0
         for flag_name in config.params.get("flags", []):
             flag = getattr(re, str(flag_name).upper(), None)

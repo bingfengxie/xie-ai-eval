@@ -13,12 +13,12 @@ from com.ai.eval.execution.scheduler import (
 )
 
 
-def _samples(count: int) -> list[Task]:
+def _tasks(count: int) -> list[Task]:
     return [Task(id=str(index), input=f"q{index}") for index in range(count)]
 
 
 def test_split_tasks_round_robin() -> None:
-    shards = split_tasks(_samples(5), 3)
+    shards = split_tasks(_tasks(5), 3)
     assert [[task.id for task in shard] for shard in shards] == [
         ["0", "3"],
         ["1", "4"],
@@ -28,12 +28,12 @@ def test_split_tasks_round_robin() -> None:
 
 def test_split_tasks_handles_small_and_empty_inputs() -> None:
     assert split_tasks([], 4) == []
-    assert len(split_tasks(_samples(2), 8)) == 2
+    assert len(split_tasks(_tasks(2), 8)) == 2
 
 
 def test_split_tasks_invalid_shards() -> None:
     with pytest.raises(ValueError):
-        split_tasks(_samples(2), 0)
+        split_tasks(_tasks(2), 0)
 
 
 async def test_run_concurrently_respects_limit_and_order() -> None:

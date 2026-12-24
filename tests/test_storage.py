@@ -20,8 +20,8 @@ def _unique(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex}"
 
 
-def _sample_result(trial_id: str = "s1", passed: bool = True) -> TrialResult:
-    sample = Task(id=trial_id, input="q", expected="a", metadata={"tag": "x"})
+def _trial_result(trial_id: str = "s1", passed: bool = True) -> TrialResult:
+    task = Task(id=trial_id, input="q", expected="a", metadata={"tag": "x"})
     target = AgentRunResult(
         trial_id=trial_id,
         output="a" if passed else "b",
@@ -58,7 +58,7 @@ def _sample_result(trial_id: str = "s1", passed: bool = True) -> TrialResult:
         ),
     ]
     return TrialResult(
-        task=sample,
+        task=task,
         agent_harness=target,
         metrics=metrics,
         passed=passed,
@@ -91,11 +91,11 @@ def _run(
     )
 
 
-def test_save_and_load_run_with_samples_and_metrics(store: PostgresStore) -> None:
+def test_save_and_load_run_with_trials_and_metrics(store: PostgresStore) -> None:
     run_id = _unique("run")
     try:
-        run = _run(run_id, [_sample_result()])
-        store.save_run(run, [_sample_result()])
+        run = _run(run_id, [_trial_result()])
+        store.save_run(run, [_trial_result()])
         loaded = store.get_run(run_id)
         assert loaded is not None
         assert loaded.summary is not None
@@ -128,10 +128,10 @@ def test_list_runs_newest_first(store: PostgresStore) -> None:
     new_id = _unique("new")
     try:
         store.save_run(
-            _run(old_id, [_sample_result()], started_at=100.0), [_sample_result()]
+            _run(old_id, [_trial_result()], started_at=100.0), [_trial_result()]
         )
         store.save_run(
-            _run(new_id, [_sample_result()], started_at=200.0), [_sample_result()]
+            _run(new_id, [_trial_result()], started_at=200.0), [_trial_result()]
         )
         own_ids = {old_id, new_id}
         runs = [run for run in store.list_runs(limit=10_000) if run.id in own_ids]
@@ -162,9 +162,9 @@ def test_upsert_run_updates_status(store: PostgresStore) -> None:
 def test_save_is_idempotent(store: PostgresStore) -> None:
     run_id = _unique("run")
     try:
-        run = _run(run_id, [_sample_result()])
-        store.save_run(run, [_sample_result()])
-        store.save_run(run, [_sample_result()])
+        run = _run(run_id, [_trial_result()])
+        store.save_run(run, [_trial_result()])
+        store.save_run(run, [_trial_result()])
         results = store.get_trial_results(run_id)
         assert len(results) == 1
         assert len(results[0].metrics) == 2
@@ -176,7 +176,7 @@ def test_delete_run_cascades(store: PostgresStore) -> None:
     run_id = _unique("run")
     missing_id = _unique("missing")
     try:
-        store.save_run(_run(run_id, [_sample_result()]), [_sample_result()])
+        store.save_run(_run(run_id, [_trial_result()]), [_trial_result()])
         assert store.delete_run(run_id) is True
         assert store.get_run(run_id) is None
         assert store.get_trial_results(run_id) == []
@@ -195,7 +195,7 @@ def test_count_runs(store: PostgresStore) -> None:
     run_id = _unique("run")
     before = store.count_runs()
     try:
-        store.save_run(_run(run_id, [_sample_result()]), [_sample_result()])
+        store.save_run(_run(run_id, [_trial_result()]), [_trial_result()])
         assert store.count_runs() == before + 1
         assert store.get_run(run_id) is not None
     finally:
@@ -208,8 +208,8 @@ def test_storage_uses_trial_tables_and_composite_key(store: PostgresStore) -> No
     task_id = _unique("task")
     try:
         run = _run(run_id, [])
-        trial1 = _sample_result(task_id)
-        trial2 = _sample_result(task_id)
+        trial1 = _trial_result(task_id)
+        trial2 = _trial_result(task_id)
         trial2.trial_index = 2
         trial2.trial_id = f"{task_id}#trial-2"
         trial2.passed = False

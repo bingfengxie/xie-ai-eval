@@ -1,4 +1,4 @@
-"""Structured LLM-as-a-judge evaluator — HTTP-only, no LangChain dependency."""
+"""Structured LLM-as-a-judge Grader — HTTP-only, no LangChain dependency."""
 
 from __future__ import annotations
 

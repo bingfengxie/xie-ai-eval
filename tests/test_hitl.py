@@ -353,9 +353,9 @@ async def test_reconcile_attaches_late_resume_trace(
             )
         ],
     )
-    sample = Task(id=trial_id, input="删除活动", expected=["已删除"])
+    task = Task(id=trial_id, input="删除活动", expected=["已删除"])
     pending = TrialResult(
-        task=sample,
+        task=task,
         agent_harness=AgentRunResult(
             trial_id=trial_id,
             status="hitl_pending",
@@ -599,9 +599,9 @@ async def test_reconcile_backfills_preview_for_approved(
         agent_harness=_collector_config(),
         graders=[GraderConfig(type="contains", name="answer")],
     )
-    sample = Task(id=trial_id, input="删除活动", expected=["已删除"])
+    task = Task(id=trial_id, input="删除活动", expected=["已删除"])
     approved = TrialResult(
-        task=sample,
+        task=task,
         agent_harness=AgentRunResult(
             trial_id=trial_id,
             status="success",
@@ -658,9 +658,9 @@ async def test_reconcile_expires_stale_pending(store: PostgresStore) -> None:
         agent_harness=_collector_config(expire_after_s=1.0),
         graders=[GraderConfig(type="contains", name="answer")],
     )
-    sample = Task(id=trial_id, input="删除活动", expected=["取消"])
+    task = Task(id=trial_id, input="删除活动", expected=["取消"])
     pending = TrialResult(
-        task=sample,
+        task=task,
         agent_harness=AgentRunResult(
             trial_id=trial_id,
             status="hitl_pending",
@@ -696,9 +696,9 @@ async def test_reconcile_expires_stale_pending(store: PostgresStore) -> None:
 
 
 async def test_cancelled_result_is_evaluated_by_expectation() -> None:
-    sample = Task(id="s-cancel", input="删除活动", expected=["取消"])
+    task = Task(id="s-cancel", input="删除活动", expected=["取消"])
     result = AgentRunResult(
-        trial_id=sample.id,
+        trial_id=task.id,
         status="hitl_cancelled",
         output="用户未确认，本次写操作已取消",
         hitl=HitlInfo(state="cancelled"),
@@ -706,7 +706,7 @@ async def test_cancelled_result_is_evaluated_by_expectation() -> None:
     evaluator = ContainsGrader(
         GraderConfig(type="contains", name="answer", params={"mode": "all"})
     )
-    metrics = await evaluate_metrics(sample, result, [evaluator])
+    metrics = await evaluate_metrics(task, result, [evaluator])
     assert metrics[0].passed is True
     assert metrics[0].score == 1.0
 

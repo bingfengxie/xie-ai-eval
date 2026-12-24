@@ -135,8 +135,8 @@ def test_render_html_without_summary() -> None:
 
 def test_csv_exports() -> None:
     results = [_result("s1", True), _result("s2", False)]
-    samples_csv = render_trials_csv(results)
-    rows = list(csv.DictReader(io.StringIO(samples_csv)))
+    trials_csv_text = render_trials_csv(results)
+    rows = list(csv.DictReader(io.StringIO(trials_csv_text)))
     assert len(rows) == 2
     assert rows[0]["task_id"] == "s1"
     assert rows[0]["trial_index"] == "1"

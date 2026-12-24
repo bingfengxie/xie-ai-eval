@@ -1,4 +1,4 @@
-"""Small, dependency-free JSONPath evaluator for deterministic Graders.
+"""Small, dependency-free JSONPath query engine for deterministic Graders.
 
 Supported syntax::
 

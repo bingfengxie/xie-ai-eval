@@ -135,12 +135,12 @@ class EvalPlatform:
             config.agent_harness.type,
             config.dataset.path,
         )
-        samples = load_dataset(config.dataset)
+        tasks = load_dataset(config.dataset)
         logger.info(
             "dataset loaded run_id=%s suite=%s tasks=%d",
             run_id,
             config.name,
-            len(samples),
+            len(tasks),
         )
         agent_harness = build_agent_harness(config.agent_harness, store=self.store)
         graders = create_graders(config.graders)
@@ -153,8 +153,8 @@ class EvalPlatform:
         if output_dir is not None:
             stored_config["output_dir"] = str(Path(output_dir).expanduser().resolve())
         stored_config["_dataset"] = {
-            "fingerprint": dataset_fingerprint(samples),
-            "samples": len(samples),
+            "fingerprint": dataset_fingerprint(tasks),
+            "tasks": len(tasks),
         }
         run = EvaluationRun(
             id=run_id,
@@ -197,7 +197,7 @@ class EvalPlatform:
                     )
 
         try:
-            results = await engine.run(samples)
+            results = await engine.run(tasks)
         except Exception as exc:
             run.status = "failed"
             run.error = f"{type(exc).__name__}: {exc}"
@@ -418,9 +418,9 @@ class EvalPlatform:
         interval_s: float = 10.0,
         write_reports: bool = True,
     ) -> dict[str, Any]:
-        """Attach later ``/resume`` traces to pending HITL samples.
+        """Attach later ``/resume`` traces to pending HITL Trials.
 
-        ``watch=True`` polls until no pending samples remain (or the caller
+        ``watch=True`` polls until no pending Trials remain (or the caller
         interrupts).  Delayed approvals need a long-running
         ``xie-eval otlp-server`` so the resume trace is persisted.
         """

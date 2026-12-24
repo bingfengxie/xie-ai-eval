@@ -1,9 +1,9 @@
-"""Human-in-the-loop (HITL) state attached to a sample result.
+"""Human-in-the-loop (HITL) state attached to a Trial result.
 
 HITL is a first-class state, not an error: an agent may pause on a write tool
 and wait for a human decision.  The decision can arrive immediately, be
 rejected, or arrive hours later; the evaluation platform records the preview,
-returns a ``hitl_pending`` sample in async mode, and reconciles the final
+returns a ``hitl_pending`` Trial in async mode, and reconciles the final
 ``/resume`` trace later.
 """
 
@@ -18,9 +18,9 @@ HitlState = Literal["awaiting_confirmation", "approved", "cancelled", "expired"]
 
 
 class HitlInfo(BaseModel):
-    """One HITL decision point in a sample's business flow.
+    """One HITL decision point in a Trial's business flow.
 
-    A sample can pass through several of these (one per write batch).  They are
+    A Trial can pass through several of these (one per write batch).  They are
     ordered by ``seq`` and chained via ``previous_trace_id``; the same trace may
     be the ``final_trace_id`` of one interaction and the ``preview_trace_id``
     of the next (a resume turn that proposes another write).

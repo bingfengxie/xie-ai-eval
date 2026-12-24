@@ -1,4 +1,4 @@
-"""Lifecycle status literals shared by runs and samples."""
+"""Lifecycle status literals shared by runs and Trials."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import Literal
 
 RunStatus = Literal["pending", "running", "completed", "partial", "failed"]
 SuiteKind = Literal["capability", "regression"]
-SampleStatus = Literal[
+TrialStatus = Literal[
     "success",
     "error",
     "timeout",

@@ -1,4 +1,4 @@
-"""``reconcile`` command: attach delayed HITL approvals to pending samples."""
+"""``reconcile`` command: attach delayed HITL approvals to pending Trials."""
 
 from __future__ import annotations
 

@@ -6,8 +6,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
-from .sample import Task
-from .status import SampleStatus
+from .task import Task
+from .status import TrialStatus
 from .trace import AgentRunResult
 
 
@@ -57,7 +57,7 @@ class TrialResult(BaseModel):
         return self
 
     @property
-    def status(self) -> SampleStatus:
+    def status(self) -> TrialStatus:
         return self.agent_harness.status
 
     def failed_metrics(self) -> list[GraderResult]:

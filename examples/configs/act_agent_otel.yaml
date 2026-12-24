@@ -3,6 +3,8 @@ description: >
   Evaluate act-agent on the "create activity 中秋节16 with 2 product activities"
   task. Traces arrive as standard OTLP/HTTP and are correlated to the task.
 
+kind: capability
+
 dataset:
   path: ../datasets/act_agent_activity.jsonl
 
@@ -33,7 +35,7 @@ agent_harness:
       allow_claim_fallback: false
     # Deterministic OTLP emitter used for the offline demo. Replace with
     # `python examples/act_agent_live_driver.py` to drive a real act-agent.
-    agent_command: python examples/act_agent_trace_sender.py
+    agent_command: uv run --no-sync python examples/act_agent_trace_sender.py
     agent_cwd: ../..
     wait_timeout_s: 60
     poll_interval_s: 0.2

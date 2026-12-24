@@ -1,4 +1,4 @@
-"""Shared text and JSON helpers for evaluators."""
+"""Shared text and JSON helpers for Graders."""
 
 from __future__ import annotations
 

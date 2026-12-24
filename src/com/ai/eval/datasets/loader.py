@@ -57,11 +57,11 @@ def _read_rows(path: Path, fmt: str, encoding: str) -> list[Any]:
         raise DatasetError(f"invalid dataset file {path}: {exc}") from exc
 
     if isinstance(data, dict):
-        for key in ("data", "samples", "rows", "items"):
+        for key in ("data", "tasks", "rows", "items"):
             if key in data and isinstance(data[key], list):
                 return data[key]
         raise DatasetError(
-            f"dataset {path} must contain a list under data/samples/rows/items"
+            f"dataset {path} must contain a list under data/tasks/rows/items"
         )
     if not isinstance(data, list):
         raise DatasetError(f"dataset {path} must be a list of objects")

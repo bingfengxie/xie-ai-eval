@@ -44,7 +44,7 @@ def _http_cfg(**overrides: Any) -> AgentHarnessConfig:
     return AgentHarnessConfig.model_validate(opts)
 
 
-def _sample(input: str = "hello") -> Task:
+def _task(input: str = "hello") -> Task:
     return Task(id="s-1", input=input)
 
 
@@ -67,7 +67,7 @@ class TestOtelAgentHarness:
         buf = SpanBuffer()
         target = OtelAgentHarness(_otel_cfg(), buffer=buf)
 
-        async def fake_runner(sample: Task) -> None:
+        async def fake_runner(task: Task) -> None:
             buf.set_trace_id("t1")
             buf.add_span(
                 {
@@ -96,7 +96,7 @@ class TestOtelAgentHarness:
             )
 
         target.agent_runner = fake_runner
-        result = await target.run(_sample())
+        result = await target.run(_task())
 
         assert result.status == "success"
         assert result.output == "hi there!"
@@ -110,11 +110,11 @@ class TestOtelAgentHarness:
         buf = SpanBuffer()
         target = OtelAgentHarness(_otel_cfg(), buffer=buf)
 
-        async def broken_runner(sample: Task) -> None:
+        async def broken_runner(task: Task) -> None:
             raise RuntimeError("boom")
 
         target.agent_runner = broken_runner
-        result = await target.run(_sample())
+        result = await target.run(_task())
         assert result.status == "error"
         assert "RuntimeError" in (result.error or "")
 
@@ -152,7 +152,7 @@ class TestHttpAgentHarness:
         transport = _mock_client_with(response_json)
         async with httpx.AsyncClient(transport=transport) as client:
             target._client = client  # type: ignore[attr-defined]
-            result = await target.run(_sample("hey"))
+            result = await target.run(_task("hey"))
 
         assert result.status == "success"
         assert result.output == "hello there!"
@@ -169,7 +169,7 @@ class TestHttpAgentHarness:
         transport = _mock_client_with({}, is_timeout=True)
         async with httpx.AsyncClient(transport=transport) as client:
             target._client = client  # type: ignore[attr-defined]
-            result = await target.run(_sample())
+            result = await target.run(_task())
 
         assert result.status == "timeout"
         assert "timed out" in (result.error or "")
@@ -200,7 +200,7 @@ class TestHttpAgentHarness:
         transport = _mock_client_with(response_json)
         async with httpx.AsyncClient(transport=transport) as client:
             target._client = client  # type: ignore[attr-defined]
-            result = await target.run(_sample())
+            result = await target.run(_task())
 
         assert result.status == "success"
         assert result.output == "42"
@@ -227,7 +227,7 @@ class TestHttpAgentHarness:
         transport = _mock_client_with(response_json)
         async with httpx.AsyncClient(transport=transport) as client:
             target._client = client  # type: ignore[attr-defined]
-            result = await target.run(_sample())
+            result = await target.run(_task())
 
         assert result.output == "ok"
         assert result.prompt_tokens == 10
@@ -240,7 +240,7 @@ class TestHttpAgentHarness:
         transport = _mock_client_with({}, is_error=True)
         async with httpx.AsyncClient(transport=transport) as client:
             target._client = client  # type: ignore[attr-defined]
-            result = await target.run(_sample())
+            result = await target.run(_task())
 
         assert result.status == "error"
         assert "RuntimeError" in (result.error or "")

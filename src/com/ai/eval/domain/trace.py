@@ -9,7 +9,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from .hitl import HitlInfo
-from .status import SampleStatus
+from .status import TrialStatus
 
 # ---------------------------------------------------------------------------
 # OpenInference span kinds (10 kinds standardised by the community)
@@ -485,7 +485,7 @@ class AgentRunResult(BaseModel):
     trial_id: str
     output: str = ""
     trace: Transcript = Field(default_factory=Transcript)
-    status: SampleStatus = "success"
+    status: TrialStatus = "success"
     error: str | None = None
     attempts: int = 1
     latency_ms: float = 0.0

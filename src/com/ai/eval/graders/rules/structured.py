@@ -1,4 +1,4 @@
-"""Structured-output evaluators: JSON Schema, tool calls, retrieval and numbers."""
+"""Structured-output Graders: JSON Schema, tool calls, retrieval and numbers."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ class JSONSchemaGrader(BaseGrader):
         schema = config.params.get("schema")
         if not isinstance(schema, dict):
             raise ConfigError(
-                "json_schema evaluator requires params.schema (an object)"
+                "json_schema grader requires params.schema (an object)"
             )
         try:
             Draft202012Validator.check_schema(schema)
@@ -110,7 +110,7 @@ class ToolCallGrader(BaseGrader):
         if expected is None:
             expected = context.task.metadata.get("expected_tool")
         if expected is None:
-            reason = "no expected tool calls for this sample"
+            reason = "no expected tool calls for this task"
             return self.result(
                 reason=reason,
                 assertions=[
@@ -125,7 +125,7 @@ class ToolCallGrader(BaseGrader):
         )
         expected_tools = [item for item in expected_tools if item]
         if not expected_tools:
-            reason = "no expected tool calls for this sample"
+            reason = "no expected tool calls for this task"
             return self.result(
                 reason=reason,
                 assertions=[
@@ -294,7 +294,7 @@ class RetrievalHitGrader(BaseGrader):
         if expected is None and isinstance(context.task.expected, list):
             expected = context.task.expected
         if expected is None:
-            reason = "sample has no expected_doc_ids"
+            reason = "task has no expected_doc_ids"
             return self.result(
                 reason=reason,
                 assertions=[self.assertion("expected_doc_ids", False, reason=reason)],

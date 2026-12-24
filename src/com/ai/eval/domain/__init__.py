@@ -1,7 +1,7 @@
 """Domain entities shared by all layers.
 
 Sub-modules are grouped by meaning:
-- ``sample``     : Task input
+- ``task``       : Task input
 - ``trace``      : Transcript and AgentRunResult (OpenTelemetry-aligned)
 - ``evaluation`` : Grader verdicts and TrialResult
 - ``run``        : aggregated run summary and persisted EvaluationRun
@@ -11,8 +11,8 @@ Sub-modules are grouped by meaning:
 from .evaluation import AssertionResult, GraderResult, TrialResult, make_trial_id
 from .hitl import HitlInfo, HitlState
 from .run import Alert, EvaluationRun, MetricSummary, PassMetricSummary, RunSummary
-from .sample import Task
-from .status import RunStatus, SampleStatus, SuiteKind
+from .task import Task
+from .status import RunStatus, SuiteKind, TrialStatus
 from .trace import AgentRunResult, Transcript, TranscriptStep
 
 __all__ = [
@@ -27,11 +27,11 @@ __all__ = [
     "PassMetricSummary",
     "RunStatus",
     "RunSummary",
-    "SampleStatus",
     "SuiteKind",
     "Task",
     "Transcript",
     "TranscriptStep",
     "TrialResult",
+    "TrialStatus",
     "make_trial_id",
 ]

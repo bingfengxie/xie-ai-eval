@@ -445,7 +445,7 @@ async def test_collector_switches_to_ok_trace_when_it_arrives(store: PostgresSto
 
 
 async def test_collector_settles_before_claiming_preview_trace(store: PostgresStore) -> None:
-    """A later trace with the same sample id must win over an early preview.
+    """A later trace with the same trial id must win over an early preview.
 
     act-agent's HITL flow exports the /messages preview trace first; only the
     later /resume trace contains the tool call.  ``settle_s`` keeps the target
