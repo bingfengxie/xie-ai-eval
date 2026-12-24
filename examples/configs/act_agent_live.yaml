@@ -85,7 +85,7 @@ budget:
 
 concurrency:
   shards: 1
-  max_concurrency: 1
+  max_concurrency: 4
 
 retries:
   max_attempts: 1
