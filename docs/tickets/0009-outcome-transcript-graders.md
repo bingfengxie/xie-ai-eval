@@ -1,4 +1,5 @@
 > GitHub Issue: [#9](https://github.com/bingfengxie/xie-ai-eval/issues/9)
+> Status: Done — implemented and merged in M1.
 
 # Outcome and Transcript Graders
 
@@ -12,7 +13,7 @@
 
 ## Acceptance criteria
 
-- [ ] outcome Grader 支持 JSONPath、JSON Schema 与子集匹配断言，正确消费 Trial Outcome
-- [ ] transcript Grader 支持 max turns、max tool calls、required tools、forbidden tools 等约束断言
-- [ ] 两类 Grader 输出 AssertionResult，接入断言聚合、Task scoring、报告与 badcase
-- [ ] 通过规则/纯计算测试与主接缝集成测试覆盖通过与失败场景
+- [x] outcome Grader 支持 JSONPath、JSON Schema 与子集匹配断言，正确消费 Trial Outcome
+- [x] transcript Grader 支持 max turns、max tool calls、required tools、forbidden tools 等约束断言
+- [x] 两类 Grader 输出 AssertionResult，接入断言聚合、Task scoring、报告与 badcase
+- [x] 通过规则/纯计算测试与主接缝集成测试覆盖通过与失败场景

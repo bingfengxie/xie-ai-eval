@@ -1,4 +1,5 @@
 > GitHub Issue: [#10](https://github.com/bingfengxie/xie-ai-eval/issues/10)
+> Status: Done — implemented and merged in M1.
 
 # Reference solution and validate-suite CLI
 
@@ -12,8 +13,8 @@ Task 支持可选 `reference_solution`（可包含 output / transcript / outcome
 
 ## Acceptance criteria
 
-- [ ] Task 支持 reference_solution 并可被所有 Grader 消费
-- [ ] `validate-suite` 不启动 AgentHarness/Environment，使用同一评分引擎校验参考解
-- [ ] 退出码规则与 `--require-all` 行为符合 spec，输出逐 Task 的 Grader/Assertion 结果
-- [ ] 普通评测运行不执行 reference_solution，报告标注未验证 Task
-- [ ] 通过主接缝测试覆盖全过、失败、缺失与 `--require-all` 场景
+- [x] Task 支持 reference_solution 并可被所有 Grader 消费
+- [x] `validate-suite` 不启动 AgentHarness/Environment，使用同一评分引擎校验参考解
+- [x] 退出码规则与 `--require-all` 行为符合 spec，输出逐 Task 的 Grader/Assertion 结果
+- [x] 普通评测运行不执行 reference_solution，报告标注未验证 Task
+- [x] 通过主接缝测试覆盖全过、失败、缺失与 `--require-all` 场景

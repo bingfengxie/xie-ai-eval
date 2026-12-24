@@ -1,4 +1,5 @@
 > GitHub Issue: [#5](https://github.com/bingfengxie/xie-ai-eval/issues/5)
+> Status: Done — implemented and merged in M1.
 
 # Grader / Assertion model and binary / weighted / hybrid scoring
 
@@ -12,9 +13,9 @@
 
 ## Acceptance criteria
 
-- [ ] GraderConfig 支持 assertions / assertion_mode / weight / threshold，GraderResult 包含 AssertionResult 列表
-- [ ] 断言聚合支持 all / any / weighted / mean，并有纯函数单测
-- [ ] Task scoring 支持 binary / weighted / hybrid；weighted/hybrid 缺少 threshold 时配置校验失败
-- [ ] 现有全部规则 Grader 与 llm_judge 输出 Assertions，旧 `evaluators` 配置行为保持 binary 兼容
-- [ ] Task 级 `metadata.graders` 引用、内联定义与同名覆盖生效
-- [ ] 报告、summary、badcase 展示 Assertion 结果；通过主接缝与纯计算接缝测试
+- [x] GraderConfig 支持 assertions / assertion_mode / weight / threshold，GraderResult 包含 AssertionResult 列表
+- [x] 断言聚合支持 all / any / weighted / mean，并有纯函数单测
+- [x] Task scoring 支持 binary / weighted / hybrid；weighted/hybrid 缺少 threshold 时配置校验失败
+- [x] 现有全部规则 Grader 与 llm_judge 输出 Assertions，旧 `evaluators` 配置行为保持 binary 兼容
+- [x] Task 级 `metadata.graders` 引用、内联定义与同名覆盖生效
+- [x] 报告、summary、badcase 展示 Assertion 结果；通过主接缝与纯计算接缝测试

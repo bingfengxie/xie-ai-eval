@@ -1,4 +1,5 @@
 > GitHub Issue: [#2](https://github.com/bingfengxie/xie-ai-eval/issues/2)
+> Status: Done — implemented and merged in M1.
 
 # Prefactor: expand canonical domain terminology with compatibility aliases
 
@@ -12,7 +13,7 @@
 
 ## Acceptance criteria
 
-- [ ] 规范领域/配置类型可用，旧 Python 类名仍可作为临时别名导入
-- [ ] YAML 配置同时接受新的规范字段和已确认兼容的旧字段，且校验行为清晰
-- [ ] 现有功能行为不变，现有测试全部通过
-- [ ] 新增测试覆盖新旧配置字段兼容性
+- [x] 规范领域/配置类型可用，旧 Python 类名仍可作为临时别名导入
+- [x] YAML 配置同时接受新的规范字段和已确认兼容的旧字段，且校验行为清晰
+- [x] 现有功能行为不变，现有测试全部通过
+- [x] 新增测试覆盖新旧配置字段兼容性

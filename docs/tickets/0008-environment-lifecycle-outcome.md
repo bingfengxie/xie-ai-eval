@@ -1,4 +1,5 @@
 > GitHub Issue: [#8](https://github.com/bingfengxie/xie-ai-eval/issues/8)
+> Status: Done — implemented and merged in M1.
 
 # Environment lifecycle and Outcome capture
 
@@ -12,8 +13,8 @@
 
 ## Acceptance criteria
 
-- [ ] Environment 协议与注册表可用，默认 noop 保持现有 target 行为不变
-- [ ] ExecutionEngine 按 prepare → 每 Trial reset → AgentHarness 执行 → observe_outcome → cleanup 顺序管理生命周期
-- [ ] Outcome 持久化在 TrialResult 中并可供 Grader 访问；AgentHarness 可在需要时获得 Environment 句柄
-- [ ] 成功/失败路径均正确清理；失败时仍尝试观察 Outcome 但 Trial 状态为 error
-- [ ] 主接缝测试覆盖生命周期顺序、noop 默认、Outcome 采集与失败场景
+- [x] Environment 协议与注册表可用，默认 noop 保持现有 target 行为不变
+- [x] ExecutionEngine 按 prepare → 每 Trial reset → AgentHarness 执行 → observe_outcome → cleanup 顺序管理生命周期
+- [x] Outcome 持久化在 TrialResult 中并可供 Grader 访问；AgentHarness 可在需要时获得 Environment 句柄
+- [x] 成功/失败路径均正确清理；失败时仍尝试观察 Outcome 但 Trial 状态为 error
+- [x] 主接缝测试覆盖生命周期顺序、noop 默认、Outcome 采集与失败场景

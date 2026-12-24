@@ -1,4 +1,5 @@
 > GitHub Issue: [#3](https://github.com/bingfengxie/xie-ai-eval/issues/3)
+> Status: Done — implemented and merged in M1.
 
 # Prefactor: migrate all call sites to canonical terminology
 
@@ -12,6 +13,6 @@
 
 ## Acceptance criteria
 
-- [ ] 所有运行时代码、报告、CLI、示例与测试使用 Task/Trial/Transcript/Grader/EvaluationSuite/AgentHarness/EvaluationRun 术语
-- [ ] 旧 Python 类名别名仍保留且无运行时回归
-- [ ] 全量测试通过，无行为变化（除术语命名外）
+- [x] 所有运行时代码、报告、CLI、示例与测试使用 Task/Trial/Transcript/Grader/EvaluationSuite/AgentHarness/EvaluationRun 术语
+- [x] 旧 Python 类名别名仍保留且无运行时回归
+- [x] 全量测试通过，无行为变化（除术语命名外）
