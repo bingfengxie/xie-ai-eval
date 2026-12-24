@@ -61,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="exit 3 if any alert threshold is breached",
     )
     run.add_argument(
-        "--quiet", action="store_true", help="disable per-sample progress output"
+        "--quiet", action="store_true", help="disable per-trial progress output"
     )
     run.add_argument("--json", action="store_true", help="print machine-readable JSON")
     run.set_defaults(func=cmd_run)
@@ -86,13 +86,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     reconcile = subparsers.add_parser(
         "reconcile",
-        help="attach later /resume traces to pending HITL samples",
+        help="attach later /resume traces to pending HITL trials",
     )
     reconcile.add_argument("--run-id", required=True)
     reconcile.add_argument(
         "--watch",
         action="store_true",
-        help="keep polling until no pending HITL samples remain",
+        help="keep polling until no pending HITL trials remain",
     )
     reconcile.add_argument(
         "--interval",
@@ -114,15 +114,15 @@ def build_parser() -> argparse.ArgumentParser:
     report.set_defaults(func=cmd_report)
 
     badcases = subparsers.add_parser(
-        "badcases", help="export failing samples as a regression JSONL"
+        "badcases", help="export failing trials as a regression JSONL"
     )
     badcases.add_argument("run_id")
     badcases.add_argument("-o", "--output", help="output JSONL path (default: stdout)")
     badcases.add_argument(
-        "--include-passed", action="store_true", help="export all samples"
+        "--include-passed", action="store_true", help="export all trials"
     )
     badcases.add_argument(
-        "--limit", type=int, default=None, help="maximum number of samples"
+        "--limit", type=int, default=None, help="maximum number of trials"
     )
     badcases.set_defaults(func=cmd_badcases)
 

@@ -1,4 +1,4 @@
-"""Load, expand and validate task configuration files."""
+"""Load, expand and validate evaluation suite configuration files."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import yaml
 from pydantic import ValidationError
 
 from ..errors import ConfigError
-from .models import TaskConfig
+from .models import EvaluationSuiteConfig
 
 _ENV_PATTERN = re.compile(
     r"\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?::-?(?P<default>[^}]*))?\}"
@@ -62,7 +62,7 @@ def _read_mapping(path: Path) -> dict[str, Any]:
     return data
 
 
-def _resolve_paths(config: TaskConfig, base_dir: Path) -> TaskConfig:
+def _resolve_paths(config: EvaluationSuiteConfig, base_dir: Path) -> EvaluationSuiteConfig:
     def resolve(raw: str) -> str:
         candidate = Path(raw).expanduser()
         if not candidate.is_absolute():
@@ -71,15 +71,15 @@ def _resolve_paths(config: TaskConfig, base_dir: Path) -> TaskConfig:
 
     config.dataset.path = resolve(config.dataset.path)
     config.output_dir = resolve(config.output_dir)
-    otel = config.target.otel
+    otel = config.agent_harness.otel
     if otel is not None:
         if otel.agent_cwd:
             otel.agent_cwd = resolve(otel.agent_cwd)
     return config
 
 
-def load_task_config(path: str | Path) -> TaskConfig:
-    """Load, expand and validate a YAML/JSON task configuration."""
+def load_suite_config(path: str | Path) -> EvaluationSuiteConfig:
+    """Load, expand and validate a YAML/JSON evaluation suite configuration."""
 
     config_path = Path(path).expanduser().resolve()
     if not config_path.exists():
@@ -95,16 +95,16 @@ def load_task_config(path: str | Path) -> TaskConfig:
         )
 
     try:
-        config = TaskConfig.model_validate(raw)
+        config = EvaluationSuiteConfig.model_validate(raw)
     except ValidationError as exc:
-        raise ConfigError(f"invalid task config {config_path}:\n{exc}") from exc
+        raise ConfigError(f"invalid evaluation suite config {config_path}:\n{exc}") from exc
 
     return _resolve_paths(config, config_path.parent)
 
 
-def load_task_config_from_dict(
+def load_suite_config_from_dict(
     data: dict[str, Any], *, base_dir: str | Path | None = None
-) -> TaskConfig:
+) -> EvaluationSuiteConfig:
     """Validate an in-memory config (used by tests and API callers)."""
 
     missing: list[str] = []
@@ -114,9 +114,14 @@ def load_task_config_from_dict(
             f"missing environment variables: {', '.join(sorted(set(missing)))}"
         )
     try:
-        config = TaskConfig.model_validate(expanded)
+        config = EvaluationSuiteConfig.model_validate(expanded)
     except ValidationError as exc:
-        raise ConfigError(f"invalid task config:\n{exc}") from exc
+        raise ConfigError(f"invalid evaluation suite config:\n{exc}") from exc
     if base_dir is not None:
         config = _resolve_paths(config, Path(base_dir).resolve())
     return config
+
+
+# Temporary compatibility aliases (removed in the contract ticket).
+load_task_config = load_suite_config
+load_task_config_from_dict = load_suite_config_from_dict

@@ -1,4 +1,4 @@
-"""Execution engine: scheduling, retries, budgets, tracing and evaluation."""
+"""Execution engine: scheduling, retries, budgets, tracing and grading."""
 
 from __future__ import annotations
 
@@ -8,21 +8,21 @@ from collections.abc import Callable
 
 from ..config import BudgetConfig, ConcurrencyConfig, RetryConfig
 from ..domain import (
-    EvalSample,
-    MetricResult,
-    SampleResult,
-    TargetResult,
-    TargetTrace,
+    Task,
+    GraderResult,
+    TrialResult,
+    AgentRunResult,
+    Transcript,
 )
-from ..evaluators.base import BaseEvaluator, EvalContext
+from ..graders.base import BaseGrader, EvalContext
 from ..logging_setup import reset_run_id, reset_trace_id, set_run_id, set_trace_id
-from ..targets.base import BaseTarget
+from ..agent_harness.base import AgentHarness
 from .budget import BudgetTracker
-from .scheduler import split_samples
+from .scheduler import split_tasks
 
 logger = logging.getLogger(__name__)
 
-ProgressCallback = Callable[[int, int, SampleResult], None]
+ProgressCallback = Callable[[int, int, TrialResult], None]
 
 
 class ExecutionEngine:
@@ -30,69 +30,69 @@ class ExecutionEngine:
 
     def __init__(
         self,
-        target: BaseTarget,
-        evaluators: list[BaseEvaluator],
+        agent_harness: AgentHarness,
+        graders: list[BaseGrader],
         *,
         budget: BudgetConfig | None = None,
         retries: RetryConfig | None = None,
         concurrency: ConcurrencyConfig | None = None,
         progress: ProgressCallback | None = None,
     ) -> None:
-        self.target = target
-        self.evaluators = evaluators
+        self.agent_harness = agent_harness
+        self.graders = graders
         self.budget_config = budget or BudgetConfig()
         self.retry_config = retries or RetryConfig()
         self.concurrency = concurrency or ConcurrencyConfig()
         self.progress = progress
         self.run_id = ""
 
-    async def run(self, samples: list[EvalSample]) -> list[SampleResult]:
+    async def run(self, tasks: list[Task]) -> list[TrialResult]:
         token = set_run_id(self.run_id)
         try:
-            return await self._run(samples)
+            return await self._run(tasks)
         finally:
             reset_run_id(token)
 
-    async def _run(self, samples: list[EvalSample]) -> list[SampleResult]:
-        if not samples:
+    async def _run(self, tasks: list[Task]) -> list[TrialResult]:
+        if not tasks:
             return []
         budget = BudgetTracker(self.budget_config)
         semaphore = asyncio.Semaphore(self.concurrency.max_concurrency)
-        shards = split_samples(samples, self.concurrency.shards)
-        total = len(samples)
+        shards = split_tasks(tasks, self.concurrency.shards)
+        total = len(tasks)
         completed = 0
 
-        async def process(sample: EvalSample) -> SampleResult:
+        async def process(task: Task) -> TrialResult:
             nonlocal completed
-            # Trace ids belong to one sample; clear any id leaked by a
-            # previous sample before the target correlates a new trace.
+            # Trace ids belong to one task; clear any id leaked by a
+            # previous task before the target correlates a new trace.
             trace_token = set_trace_id(None)
             try:
                 async with semaphore:
                     reason = budget.exhausted_reason()
                     if reason is not None:
-                        result = self._skipped(sample, reason)
+                        result = self._skipped(task, reason)
                     else:
-                        result = await self._run_sample(sample, budget)
+                        result = await self._run_task(task, budget)
                 completed += 1
                 logger.info(
-                    "sample processed run_id=%s sample_id=%s status=%s passed=%s "
+                    "trial processed run_id=%s sample_id=%s status=%s passed=%s "
                     "attempts=%d metrics=%s latency_ms=%.1f tokens=%d cost_usd=%.6f "
                     "error=%s",
                     self.run_id,
-                    result.sample.id,
-                    result.target.status,
+                    result.task.id,
+                    result.agent_harness.status,
                     result.passed,
-                    result.target.attempts,
+                    result.agent_harness.attempts,
                     ",".join(
                         f"{metric.metric}={metric.score:.4f}"
                         for metric in result.metrics
                     )
                     or "-",
-                    result.target.latency_ms,
-                    result.target.total_tokens,
-                    result.target.cost_usd,
-                    result.target.error or "-",
+                    result.agent_harness.latency_ms,
+                    result.agent_harness.total_tokens,
+                    result.agent_harness.cost_usd,
+                    result.agent_harness.error or "-",
                 )
                 if self.progress is not None:
                     try:
@@ -103,22 +103,22 @@ class ExecutionEngine:
             finally:
                 reset_trace_id(trace_token)
 
-        async def run_shard(shard: list[EvalSample]) -> list[SampleResult]:
+        async def run_shard(shard: list[Task]) -> list[TrialResult]:
             results = []
-            for sample in shard:
-                results.append(await process(sample))
+            for task in shard:
+                results.append(await process(task))
             return results
 
         shard_results = await asyncio.gather(*(run_shard(shard) for shard in shards))
         flattened = [item for shard in shard_results for item in shard]
-        by_id = {item.sample.id: item for item in flattened}
-        return [by_id[sample.id] for sample in samples]
+        by_id = {item.task.id: item for item in flattened}
+        return [by_id[task.id] for task in tasks]
 
-    async def _run_sample(
-        self, sample: EvalSample, budget: BudgetTracker
-    ) -> SampleResult:
+    async def _run_task(
+        self, task: Task, budget: BudgetTracker
+    ) -> TrialResult:
         attempts = 0
-        last_result: TargetResult | None = None
+        last_result: AgentRunResult | None = None
         prompt_tokens = completion_tokens = total_tokens = 0
         cost = 0.0
 
@@ -128,39 +128,39 @@ class ExecutionEngine:
                 break
             try:
                 result = await asyncio.wait_for(
-                    self.target.run(sample),
-                    timeout=self.budget_config.per_sample_timeout_s,
+                    self.agent_harness.run(task),
+                    timeout=self.budget_config.per_trial_timeout_s,
                 )
             except asyncio.TimeoutError:
                 logger.error(
-                    "sample target timed out run_id=%s sample_id=%s timeout_s=%.1f",
+                    "task execution timed out run_id=%s sample_id=%s timeout_s=%.1f",
                     self.run_id,
-                    sample.id,
-                    self.budget_config.per_sample_timeout_s,
+                    task.id,
+                    self.budget_config.per_trial_timeout_s,
                 )
-                result = TargetResult(
-                    sample_id=sample.id,
+                result = AgentRunResult(
+                    sample_id=task.id,
                     status="timeout",
                     error=(
-                        "sample timed out after "
-                        f"{self.budget_config.per_sample_timeout_s:.1f}s"
+                        "task timed out after "
+                        f"{self.budget_config.per_trial_timeout_s:.1f}s"
                     ),
-                    trace=TargetTrace(),
+                    trace=Transcript(),
                 )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 logger.exception(
-                    "target raised run_id=%s sample_id=%s attempt=%d",
+                    "agent harness raised run_id=%s sample_id=%s attempt=%d",
                     self.run_id,
-                    sample.id,
+                    task.id,
                     attempt,
                 )
-                result = TargetResult(
-                    sample_id=sample.id,
+                result = AgentRunResult(
+                    sample_id=task.id,
                     status="error",
                     error=f"{type(exc).__name__}: {exc}",
-                    trace=TargetTrace(),
+                    trace=Transcript(),
                 )
 
             budget.record(result)
@@ -179,10 +179,10 @@ class ExecutionEngine:
                     self.retry_config.backoff_multiplier ** (attempt - 1)
                 )
                 logger.warning(
-                    "sample attempt failed, retrying run_id=%s sample_id=%s "
+                    "trial attempt failed, retrying run_id=%s sample_id=%s "
                     "attempt=%d/%d status=%s error=%s backoff_s=%.3f",
                     self.run_id,
-                    sample.id,
+                    task.id,
                     attempt,
                     self.retry_config.max_attempts,
                     result.status,
@@ -202,48 +202,48 @@ class ExecutionEngine:
         if last_result.status in {"hitl_pending", "hitl_expired"}:
             # Waiting for a human decision (or a resume trace) is not a
             # failure; metrics are evaluated after `xie-eval reconcile`.
-            return SampleResult(
-                sample=sample,
-                target=last_result,
+            return TrialResult(
+                task=task,
+                agent_harness=last_result,
                 metrics=[],
                 passed=False,
             )
 
         if last_result.status not in {"success", "hitl_cancelled"}:
-            return SampleResult(
-                sample=sample,
-                target=last_result,
+            return TrialResult(
+                task=task,
+                agent_harness=last_result,
                 metrics=[],
                 passed=False,
             )
 
-        metrics = await self._evaluate(sample, last_result)
+        metrics = await self._evaluate(task, last_result)
         required = [
             metric
-            for metric, evaluator in zip(metrics, self.evaluators)
+            for metric, evaluator in zip(metrics, self.graders)
             if evaluator.required
         ]
         passed = all(metric.passed for metric in required)
-        return SampleResult(
-            sample=sample,
-            target=last_result,
+        return TrialResult(
+            task=task,
+            agent_harness=last_result,
             metrics=metrics,
             passed=passed,
         )
 
     async def _evaluate(
-        self, sample: EvalSample, result: TargetResult
-    ) -> list[MetricResult]:
-        return await evaluate_metrics(sample, result, self.evaluators)
+        self, task: Task, result: AgentRunResult
+    ) -> list[GraderResult]:
+        return await evaluate_metrics(task, result, self.graders)
 
     @staticmethod
-    def _skipped(sample: EvalSample, reason: str) -> SampleResult:
-        trace = TargetTrace()
+    def _skipped(task: Task, reason: str) -> TrialResult:
+        trace = Transcript()
         trace.add_step("error", name="budget", error=reason)
-        return SampleResult(
-            sample=sample,
-            target=TargetResult(
-                sample_id=sample.id,
+        return TrialResult(
+            task=task,
+            agent_harness=AgentRunResult(
+                sample_id=task.id,
                 status="skipped",
                 error=reason,
                 trace=trace,
@@ -254,35 +254,35 @@ class ExecutionEngine:
 
 
 async def evaluate_metrics(
-    sample: EvalSample,
-    result: TargetResult,
-    evaluators: list[BaseEvaluator],
-) -> list[MetricResult]:
-    """Run all evaluators, isolating individual failures.
+    task: Task,
+    result: AgentRunResult,
+    graders: list[BaseGrader],
+) -> list[GraderResult]:
+    """Run all Graders, isolating individual failures.
 
     Shared by the execution engine and the HITL reconcile command.
     """
 
-    async def safe_evaluate(evaluator: BaseEvaluator) -> MetricResult:
-        context = EvalContext(sample=sample, result=result, config=evaluator.config)
+    async def safe_evaluate(grader: BaseGrader) -> GraderResult:
+        context = EvalContext(task=task, result=result, config=grader.config)
         try:
-            return await evaluator.evaluate(context)
+            return await grader.evaluate(context)
         except Exception as exc:
             logger.exception(
-                "evaluator failed sample_id=%s evaluator=%s metric=%s",
-                sample.id,
-                evaluator.config.type,
-                evaluator.metric,
+                "grader failed sample_id=%s grader=%s metric=%s",
+                task.id,
+                grader.config.type,
+                grader.metric,
             )
-            return MetricResult(
-                evaluator=evaluator.config.type,
-                metric=evaluator.metric,
+            return GraderResult(
+                grader=grader.config.type,
+                metric=grader.metric,
                 score=0.0,
                 passed=False,
-                reason=f"evaluator error: {type(exc).__name__}: {exc}",
+                reason=f"grader error: {type(exc).__name__}: {exc}",
                 details={"error": str(exc)},
             )
 
     return list(
-        await asyncio.gather(*(safe_evaluate(evaluator) for evaluator in evaluators))
+        await asyncio.gather(*(safe_evaluate(grader) for grader in graders))
     )

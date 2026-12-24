@@ -1,7 +1,7 @@
 """HITL trace recognition and business-flow chain reconstruction.
 
 HITL is modeled as an ordered chain of interactions, not a single trace:
-a sample may pause on one write batch, resume, and pause again on another.
+a trial may pause on one write batch, resume, and pause again on another.
 Each interaction has a ``preview_trace_id`` (the trace containing the
 interrupt) and, once resolved, a ``final_trace_id`` (the ``/resume`` trace).
 The same trace can be the final of one interaction and the preview of the next.
@@ -243,7 +243,7 @@ def _trace_seconds(trace: dict[str, Any], *, end: bool = False) -> float:
 
 
 def build_hitl_chain(traces: list[dict[str, Any]]) -> list[HitlInfo]:
-    """Reconstruct the ordered HITL interactions from a sample's traces.
+    """Reconstruct the ordered HITL interactions from a trial's traces.
 
     Ordering uses trace start time (business time), so out-of-order OTLP
     arrival does not change the chain.  One trace can close the previous

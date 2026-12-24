@@ -1,6 +1,6 @@
 """Drive a live act-agent HTTP session for one evaluation sample.
 
-The OtelTarget launches this command with ``XIE_EVAL_SAMPLE_INPUT`` and
+The OtelAgentHarness launches this command with ``XIE_EVAL_SAMPLE_INPUT`` and
 ``XIE_EVAL_SAMPLE_METADATA``.  The script logs in, creates a session, sends the
 creation request, confirms the HITL interrupt, then prints the session and
 thread ids as JSON.  Spans exported by act-agent over OTLP carry

@@ -5,9 +5,9 @@ from pathlib import Path
 import pytest
 
 from com.ai.eval.config import (
-    EvaluatorConfig,
-    load_task_config,
-    load_task_config_from_dict,
+    GraderConfig,
+    load_suite_config,
+    load_suite_config_from_dict,
     redact_config,
 )
 from com.ai.eval.errors import ConfigError
@@ -26,15 +26,15 @@ def test_load_yaml_expands_env_and_resolves_paths(tmp_path: Path, monkeypatch) -
 name: eval-${TASK_SUFFIX}
 dataset:
   path: data.jsonl
-target:
+agent_harness:
   type: otel
   otel: {service_name: my-agent}
-evaluators:
+graders:
   - type: contains
 output_dir: out
 """,
     )
-    config = load_task_config(config_path)
+    config = load_suite_config(config_path)
     assert config.name == "eval-prod"
     assert config.dataset.path == str((tmp_path / "data.jsonl").resolve())
     assert Path(config.output_dir) == (tmp_path / "out").resolve()
@@ -47,11 +47,11 @@ def test_env_default_value(tmp_path: Path, monkeypatch) -> None:
         """
 name: "${ABSENT_VALUE:-fallback-name}"
 dataset: {path: data.jsonl}
-target: {type: otel}
-evaluators: [{type: contains}]
+agent_harness: {type: otel}
+graders: [{type: contains}]
 """,
     )
-    assert load_task_config(config_path).name == "fallback-name"
+    assert load_suite_config(config_path).name == "fallback-name"
 
 
 def test_missing_env_raises(tmp_path: Path, monkeypatch) -> None:
@@ -61,12 +61,12 @@ def test_missing_env_raises(tmp_path: Path, monkeypatch) -> None:
         """
 name: "${DEFINITELY_MISSING}"
 dataset: {path: data.jsonl}
-target: {type: otel}
-evaluators: [{type: contains}]
+agent_harness: {type: otel}
+graders: [{type: contains}]
 """,
     )
     with pytest.raises(ConfigError, match="missing environment"):
-        load_task_config(config_path)
+        load_suite_config(config_path)
 
 
 def test_unknown_top_level_key_rejected(tmp_path: Path) -> None:
@@ -75,49 +75,49 @@ def test_unknown_top_level_key_rejected(tmp_path: Path) -> None:
         """
 name: bad
 dataset: {path: data.jsonl}
-target: {type: otel}
-evaluators: [{type: contains}]
+agent_harness: {type: otel}
+graders: [{type: contains}]
 typo_field: true
 """,
     )
-    with pytest.raises(ConfigError, match="invalid task config"):
-        load_task_config(config_path)
+    with pytest.raises(ConfigError, match="invalid evaluation suite config"):
+        load_suite_config(config_path)
 
 
-def test_duplicate_evaluator_names_rejected(tmp_path: Path) -> None:
+def test_duplicate_grader_names_rejected(tmp_path: Path) -> None:
     config_path = _write_config(
         tmp_path / "task.yaml",
         """
 name: dup
 dataset: {path: data.jsonl}
-target: {type: otel}
-evaluators:
+agent_harness: {type: otel}
+graders:
   - {type: contains}
   - {type: contains}
 """,
     )
-    with pytest.raises(ConfigError, match="duplicate evaluator"):
-        load_task_config(config_path)
+    with pytest.raises(ConfigError, match="duplicate grader"):
+        load_suite_config(config_path)
 
 
 def test_missing_config_file_raises() -> None:
     with pytest.raises(ConfigError, match="not found"):
-        load_task_config("/nonexistent/task.yaml")
+        load_suite_config("/nonexistent/task.yaml")
 
 
 def test_invalid_yaml_raises(tmp_path: Path) -> None:
     config_path = _write_config(tmp_path / "task.yaml", "name: [unclosed")
     with pytest.raises(ConfigError, match="invalid config syntax"):
-        load_task_config(config_path)
+        load_suite_config(config_path)
 
 
 def test_load_from_dict_resolves_relative_paths(tmp_path: Path) -> None:
-    config = load_task_config_from_dict(
+    config = load_suite_config_from_dict(
         {
             "name": "dict-task",
             "dataset": {"path": "data.jsonl"},
-            "target": {"type": "otel"},
-            "evaluators": [{"type": "contains"}],
+            "agent_harness": {"type": "otel"},
+            "graders": [{"type": "contains"}],
             "output_dir": "artifacts",
         },
         base_dir=tmp_path,
@@ -132,13 +132,13 @@ def test_budget_validation(tmp_path: Path) -> None:
         """
 name: bad-budget
 dataset: {path: data.jsonl}
-target: {type: otel}
-evaluators: [{type: contains}]
+agent_harness: {type: otel}
+graders: [{type: contains}]
 budget: {max_tokens: -5}
 """,
     )
     with pytest.raises(ConfigError):
-        load_task_config(config_path)
+        load_suite_config(config_path)
 
 
 def test_redact_config_removes_secrets() -> None:
@@ -158,8 +158,8 @@ def test_redact_config_removes_secrets() -> None:
     assert redacted["list"][0]["secret"] == "***redacted***"
 
 
-def test_evaluator_config_defaults() -> None:
-    cfg = EvaluatorConfig(type="contains")
+def test_grader_config_defaults() -> None:
+    cfg = GraderConfig(type="contains")
     assert cfg.required is True
     assert cfg.weight == 1.0
     assert cfg.params == {}

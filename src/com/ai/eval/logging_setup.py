@@ -17,7 +17,7 @@ execution context::
     2026-12-11 10:00:00 INFO [com.ai.eval.execution.engine]【trace_id=... run_id=...】 ...
 
 ``run_id`` is set once per evaluation run, ``trace_id`` once the trace for the
-current sample has been correlated.  Call :func:`set_run_id` /
+current trial has been correlated.  Call :func:`set_run_id` /
 :func:`set_trace_id` (or the context managers) in the code paths that own those
 ids; logs emitted elsewhere still work, they simply omit the bracket.
 """

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 
-from ...domain import TargetTrace
+from ...domain import Transcript
 from ...otlp import OtlpReceiver
 from ..console import format_time
 from ..context import store_from_args
@@ -75,7 +75,7 @@ def cmd_show_trace(args: argparse.Namespace) -> int:
 
         raise EvalError(f"OTLP trace not found: {args.trace_id}")
 
-    converted = TargetTrace.from_otel_spans(
+    converted = Transcript.from_otel_spans(
         trace["trace_id"], trace.get("spans") or []
     )
     if args.json:

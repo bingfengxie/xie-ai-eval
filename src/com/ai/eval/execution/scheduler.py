@@ -8,24 +8,24 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-from ..domain import EvalSample
+from ..domain import Task
 
 T = TypeVar("T")
 
 
-def split_samples(samples: list[EvalSample], shards: int) -> list[list[EvalSample]]:
+def split_tasks(tasks: list[Task], shards: int) -> list[list[Task]]:
     """Round-robin split into at most ``shards`` balanced shards.
 
-    Round-robin keeps samples ordered inside a shard while giving every shard
+    Round-robin keeps tasks ordered inside a shard while giving every shard
     a similar amount of work even when the dataset size is not divisible.
     """
 
     if shards < 1:
         raise ValueError("shards must be >= 1")
-    if not samples:
+    if not tasks:
         return []
-    shard_count = min(shards, len(samples))
-    return [samples[index::shard_count] for index in range(shard_count)]
+    shard_count = min(shards, len(tasks))
+    return [tasks[index::shard_count] for index in range(shard_count)]
 
 
 async def run_concurrently(awaitables: Iterable[Awaitable[T]], limit: int) -> list[T]:
@@ -120,3 +120,6 @@ class PriorityScheduler:
 
         await asyncio.gather(*(worker() for _ in range(self.workers)))
         return [outcomes[key] for key in start_order]
+
+# Temporary compatibility alias (removed in the contract ticket).
+split_samples = split_tasks

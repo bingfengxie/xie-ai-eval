@@ -12,7 +12,7 @@ from .status import RunStatus
 
 class MetricSummary(BaseModel):
     metric: str
-    evaluator: str = ""
+    grader: str = ""
     required: bool = True
     weight: float = 1.0
     count: int = 0

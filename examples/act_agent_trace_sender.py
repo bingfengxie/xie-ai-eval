@@ -6,7 +6,7 @@ the standard OTLP/HTTP wire format.  It is used by the example target config as
 ``agent_command`` so the full pipeline (trace export -> receive -> persist ->
 evaluate) runs offline.
 
-Environment supplied by OtelTarget:
+Environment supplied by OtelAgentHarness:
     XIE_EVAL_SAMPLE_ID, XIE_EVAL_SAMPLE_INPUT, XIE_EVAL_SAMPLE_METADATA
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT (default http://127.0.0.1:4318/v1/traces)
 """

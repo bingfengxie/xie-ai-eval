@@ -1,4 +1,4 @@
-"""OpenTelemetry / OpenInference-aligned Trace model and TargetResult."""
+"""OpenTelemetry / OpenInference-aligned Trace model and AgentRunResult."""
 
 from __future__ import annotations
 
@@ -482,7 +482,7 @@ def _jsonpath_get(obj: Any, path: str) -> Any:
     return cur
 
 
-class TargetResult(BaseModel):
+class AgentRunResult(BaseModel):
     """Outcome of running one sample through the system under test."""
 
     sample_id: str
@@ -503,3 +503,6 @@ class TargetResult(BaseModel):
     @property
     def succeeded(self) -> bool:
         return self.status == "success"
+
+# Temporary compatibility alias (removed in the contract ticket).
+TargetResult = AgentRunResult

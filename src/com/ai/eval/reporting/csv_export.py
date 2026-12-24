@@ -1,4 +1,4 @@
-"""CSV exports for sample- and metric-level details."""
+"""CSV exports for trial- and metric-level details."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ import csv
 import io
 import json
 
-from ..domain import SampleResult
+from ..domain import TrialResult
 
 
-def render_samples_csv(results: list[SampleResult]) -> str:
+def render_trials_csv(results: list[TrialResult]) -> str:
     buffer = io.StringIO()
     fieldnames = [
         "sample_id",
@@ -27,38 +27,38 @@ def render_samples_csv(results: list[SampleResult]) -> str:
     ]
     writer = csv.DictWriter(buffer, fieldnames=fieldnames)
     writer.writeheader()
-    for sample in results:
+    for trial in results:
         metrics = "; ".join(
             f"{metric.metric}={metric.score:.4f}:{'pass' if metric.passed else 'fail'}"
-            for metric in sample.metrics
+            for metric in trial.metrics
         )
         writer.writerow(
             {
-                "sample_id": sample.sample.id,
-                "status": sample.target.status,
-                "passed": "yes" if sample.passed else "no",
-                "attempts": sample.target.attempts,
-                "latency_ms": f"{sample.target.latency_ms:.2f}",
-                "total_tokens": sample.target.total_tokens,
-                "cost_usd": f"{sample.target.cost_usd:.8f}",
-                "input": sample.sample.input,
+                "sample_id": trial.task.id,
+                "status": trial.agent_harness.status,
+                "passed": "yes" if trial.passed else "no",
+                "attempts": trial.agent_harness.attempts,
+                "latency_ms": f"{trial.agent_harness.latency_ms:.2f}",
+                "total_tokens": trial.agent_harness.total_tokens,
+                "cost_usd": f"{trial.agent_harness.cost_usd:.8f}",
+                "input": trial.task.input,
                 "expected": json.dumps(
-                    sample.sample.expected, ensure_ascii=False, default=str
+                    trial.task.expected, ensure_ascii=False, default=str
                 ),
-                "output": sample.target.output,
-                "error": sample.target.error or "",
+                "output": trial.agent_harness.output,
+                "error": trial.agent_harness.error or "",
                 "metrics": metrics,
             }
         )
     return buffer.getvalue()
 
 
-def render_metrics_csv(results: list[SampleResult]) -> str:
+def render_metrics_csv(results: list[TrialResult]) -> str:
     buffer = io.StringIO()
     fieldnames = [
         "sample_id",
         "metric",
-        "evaluator",
+        "grader",
         "score",
         "passed",
         "reason",
@@ -66,13 +66,13 @@ def render_metrics_csv(results: list[SampleResult]) -> str:
     ]
     writer = csv.DictWriter(buffer, fieldnames=fieldnames)
     writer.writeheader()
-    for sample in results:
-        for metric in sample.metrics:
+    for trial in results:
+        for metric in trial.metrics:
             writer.writerow(
                 {
-                    "sample_id": sample.sample.id,
+                    "sample_id": trial.task.id,
                     "metric": metric.metric,
-                    "evaluator": metric.evaluator,
+                    "grader": metric.grader,
                     "score": f"{metric.score:.6f}",
                     "passed": "yes" if metric.passed else "no",
                     "reason": metric.reason,
@@ -82,3 +82,6 @@ def render_metrics_csv(results: list[SampleResult]) -> str:
                 }
             )
     return buffer.getvalue()
+
+# Temporary compatibility alias (removed in the contract ticket).
+render_samples_csv = render_trials_csv

@@ -4,13 +4,13 @@ import uuid
 
 from com.ai.eval.domain import (
     Alert,
-    EvalSample,
-    MetricResult,
-    RunRecord,
-    SampleResult,
-    TargetResult,
-    TargetTrace,
-    TraceStep,
+    Task,
+    GraderResult,
+    EvaluationRun,
+    TrialResult,
+    AgentRunResult,
+    Transcript,
+    TranscriptStep,
 )
 from com.ai.eval.reporting import build_summary
 from com.ai.eval.storage import PostgresStore
@@ -20,16 +20,16 @@ def _unique(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex}"
 
 
-def _sample_result(sample_id: str = "s1", passed: bool = True) -> SampleResult:
-    sample = EvalSample(id=sample_id, input="q", expected="a", metadata={"tag": "x"})
-    target = TargetResult(
+def _sample_result(sample_id: str = "s1", passed: bool = True) -> TrialResult:
+    sample = Task(id=sample_id, input="q", expected="a", metadata={"tag": "x"})
+    target = AgentRunResult(
         sample_id=sample_id,
         output="a" if passed else "b",
         total_tokens=12,
         cost_usd=0.001,
-        trace=TargetTrace(
+        trace=Transcript(
             steps=[
-                TraceStep(
+                TranscriptStep(
                     step_id="retriever-d1",
                     kind="RETRIEVER",
                     name="kb",
@@ -41,28 +41,28 @@ def _sample_result(sample_id: str = "s1", passed: bool = True) -> SampleResult:
         attempts=2,
     )
     metrics = [
-        MetricResult(
-            evaluator="contains",
+        GraderResult(
+            grader="contains",
             metric="answer_contains",
             score=1.0 if passed else 0.0,
             passed=passed,
             reason="ok",
             details={"nested": {"x": 1}},
         ),
-        MetricResult(
-            evaluator="llm_judge",
+        GraderResult(
+            grader="llm_judge",
             metric="quality",
             score=0.8,
             passed=True,
             reason="fine",
         ),
     ]
-    return SampleResult(sample=sample, target=target, metrics=metrics, passed=passed)
+    return TrialResult(task=sample, agent_harness=target, metrics=metrics, passed=passed)
 
 
 def _run(
-    run_id: str, results: list[SampleResult], *, started_at: float = 100.0
-) -> RunRecord:
+    run_id: str, results: list[TrialResult], *, started_at: float = 100.0
+) -> EvaluationRun:
     summary = build_summary(
         results,
         [],
@@ -73,7 +73,7 @@ def _run(
     summary.alerts.append(
         Alert(metric="demo", threshold=0.9, actual=0.1, message="demo alert")
     )
-    return RunRecord(
+    return EvaluationRun(
         id=run_id,
         task_name="task",
         target_name="target",
@@ -96,12 +96,12 @@ def test_save_and_load_run_with_samples_and_metrics(store: PostgresStore) -> Non
         assert loaded.summary.alerts[0].metric == "demo"
         assert loaded.task_name == "task"
 
-        results = store.get_sample_results(run_id)
+        results = store.get_trial_results(run_id)
         assert len(results) == 1
         result = results[0]
-        assert result.sample.metadata == {"tag": "x"}
-        assert result.target.attempts == 2
-        assert result.target.trace.steps[0].attributes.get("doc_ids") == ["d1"]
+        assert result.task.metadata == {"tag": "x"}
+        assert result.agent_harness.attempts == 2
+        assert result.agent_harness.trace.steps[0].attributes.get("doc_ids") == ["d1"]
         assert [metric.metric for metric in result.metrics] == [
             "answer_contains",
             "quality",
@@ -111,7 +111,7 @@ def test_save_and_load_run_with_samples_and_metrics(store: PostgresStore) -> Non
 
         with PostgresStore(store.dsn) as reopened:
             assert reopened.get_run(run_id) is not None
-            assert len(reopened.get_sample_results(run_id)) == 1
+            assert len(reopened.get_trial_results(run_id)) == 1
     finally:
         store.delete_run(run_id)
 
@@ -136,7 +136,7 @@ def test_list_runs_newest_first(store: PostgresStore) -> None:
 
 def test_upsert_run_updates_status(store: PostgresStore) -> None:
     run_id = _unique("run")
-    run = RunRecord(
+    run = EvaluationRun(
         id=run_id, task_name="t", target_name="x", status="running", started_at=1.0
     )
     try:
@@ -158,7 +158,7 @@ def test_save_is_idempotent(store: PostgresStore) -> None:
         run = _run(run_id, [_sample_result()])
         store.save_run(run, [_sample_result()])
         store.save_run(run, [_sample_result()])
-        results = store.get_sample_results(run_id)
+        results = store.get_trial_results(run_id)
         assert len(results) == 1
         assert len(results[0].metrics) == 2
     finally:
@@ -172,7 +172,7 @@ def test_delete_run_cascades(store: PostgresStore) -> None:
         store.save_run(_run(run_id, [_sample_result()]), [_sample_result()])
         assert store.delete_run(run_id) is True
         assert store.get_run(run_id) is None
-        assert store.get_sample_results(run_id) == []
+        assert store.get_trial_results(run_id) == []
         assert store.delete_run(missing_id) is False
     finally:
         store.delete_run(run_id)
@@ -181,7 +181,7 @@ def test_delete_run_cascades(store: PostgresStore) -> None:
 def test_missing_run_returns_none(store: PostgresStore) -> None:
     missing_id = _unique("missing")
     assert store.get_run(missing_id) is None
-    assert store.get_sample_results(missing_id) == []
+    assert store.get_trial_results(missing_id) == []
 
 
 def test_count_runs(store: PostgresStore) -> None:

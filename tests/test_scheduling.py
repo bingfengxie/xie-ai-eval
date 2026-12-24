@@ -4,21 +4,21 @@ import asyncio
 
 import pytest
 
-from com.ai.eval.domain import EvalSample
+from com.ai.eval.domain import Task
 from com.ai.eval.execution.scheduler import (
     PriorityScheduler,
     ScheduledJob,
     run_concurrently,
-    split_samples,
+    split_tasks,
 )
 
 
-def _samples(count: int) -> list[EvalSample]:
-    return [EvalSample(id=str(index), input=f"q{index}") for index in range(count)]
+def _samples(count: int) -> list[Task]:
+    return [Task(id=str(index), input=f"q{index}") for index in range(count)]
 
 
-def test_split_samples_round_robin() -> None:
-    shards = split_samples(_samples(5), 3)
+def test_split_tasks_round_robin() -> None:
+    shards = split_tasks(_samples(5), 3)
     assert [[sample.id for sample in shard] for shard in shards] == [
         ["0", "3"],
         ["1", "4"],
@@ -26,14 +26,14 @@ def test_split_samples_round_robin() -> None:
     ]
 
 
-def test_split_samples_handles_small_and_empty_inputs() -> None:
-    assert split_samples([], 4) == []
-    assert len(split_samples(_samples(2), 8)) == 2
+def test_split_tasks_handles_small_and_empty_inputs() -> None:
+    assert split_tasks([], 4) == []
+    assert len(split_tasks(_samples(2), 8)) == 2
 
 
-def test_split_samples_invalid_shards() -> None:
+def test_split_tasks_invalid_shards() -> None:
     with pytest.raises(ValueError):
-        split_samples(_samples(2), 0)
+        split_tasks(_samples(2), 0)
 
 
 async def test_run_concurrently_respects_limit_and_order() -> None:

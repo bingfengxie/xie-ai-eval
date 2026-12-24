@@ -1,4 +1,4 @@
-"""Tests for the new Target implementations (otel + http)."""
+"""Tests for the AgentHarness implementations (otel + http)."""
 
 from __future__ import annotations
 
@@ -9,29 +9,29 @@ from typing import Any
 import httpx
 import pytest
 
-from com.ai.eval.config import HttpConfig, OtelConfig, TargetConfig
-from com.ai.eval.domain import EvalSample, TargetResult, TargetTrace, TraceStep
-from com.ai.eval.targets.http_target import HttpTarget
-from com.ai.eval.targets.otel_target import OtelTarget, SpanBuffer
-from com.ai.eval.targets.registry import build_target, register_target_type
+from com.ai.eval.config import HttpConfig, OtelConfig, AgentHarnessConfig
+from com.ai.eval.domain import Task, AgentRunResult, Transcript, TranscriptStep
+from com.ai.eval.agent_harness.http_harness import HttpAgentHarness
+from com.ai.eval.agent_harness.otel_harness import OtelAgentHarness, SpanBuffer
+from com.ai.eval.agent_harness.registry import build_agent_harness, register_agent_harness_type
 
 
 # ---------------------------------------------------------------------------
-# TargetConfig factory helpers
+# AgentHarnessConfig factory helpers
 # ---------------------------------------------------------------------------
 
 
-def _otel_cfg(**overrides: Any) -> TargetConfig:
+def _otel_cfg(**overrides: Any) -> AgentHarnessConfig:
     opts: dict[str, Any] = {
         "type": "otel",
         "name": "test-otel",
         "otel": OtelConfig(service_name="test"),
     }
     opts.update(overrides)
-    return TargetConfig.model_validate(opts)
+    return AgentHarnessConfig.model_validate(opts)
 
 
-def _http_cfg(**overrides: Any) -> TargetConfig:
+def _http_cfg(**overrides: Any) -> AgentHarnessConfig:
     http_overrides = overrides.pop("http_overrides", {})
     http_overrides.setdefault("endpoint", "http://localhost:8080/chat")
     http = HttpConfig(**http_overrides)
@@ -41,19 +41,19 @@ def _http_cfg(**overrides: Any) -> TargetConfig:
         "http": http,
     }
     opts.update(overrides)
-    return TargetConfig.model_validate(opts)
+    return AgentHarnessConfig.model_validate(opts)
 
 
-def _sample(input: str = "hello") -> EvalSample:
-    return EvalSample(id="s-1", input=input)
+def _sample(input: str = "hello") -> Task:
+    return Task(id="s-1", input=input)
 
 
 # ---------------------------------------------------------------------------
-# OtelTarget tests
+# OtelAgentHarness tests
 # ---------------------------------------------------------------------------
 
 
-class TestOtelTarget:
+class TestOtelAgentHarness:
     def test_span_buffer_collects_and_drains(self) -> None:
         buf = SpanBuffer()
         buf.set_trace_id("trace-abc")
@@ -65,9 +65,9 @@ class TestOtelTarget:
 
     async def test_builds_target_trace_from_spans(self) -> None:
         buf = SpanBuffer()
-        target = OtelTarget(_otel_cfg(), buffer=buf)
+        target = OtelAgentHarness(_otel_cfg(), buffer=buf)
 
-        async def fake_runner(sample: EvalSample) -> None:
+        async def fake_runner(sample: Task) -> None:
             buf.set_trace_id("t1")
             buf.add_span(
                 {
@@ -108,9 +108,9 @@ class TestOtelTarget:
 
     async def test_error_in_runner_is_captured(self) -> None:
         buf = SpanBuffer()
-        target = OtelTarget(_otel_cfg(), buffer=buf)
+        target = OtelAgentHarness(_otel_cfg(), buffer=buf)
 
-        async def broken_runner(sample: EvalSample) -> None:
+        async def broken_runner(sample: Task) -> None:
             raise RuntimeError("boom")
 
         target.agent_runner = broken_runner
@@ -120,7 +120,7 @@ class TestOtelTarget:
 
 
 # ---------------------------------------------------------------------------
-# HttpTarget tests (using httpx.MockTransport)
+# HttpAgentHarness tests (using httpx.MockTransport)
 # ---------------------------------------------------------------------------
 
 
@@ -137,7 +137,7 @@ def _mock_client_with(response_json: dict[str, Any], *, is_timeout: bool = False
     return httpx.MockTransport(handler)
 
 
-class TestHttpTarget:
+class TestHttpAgentHarness:
     async def test_basic_http_call(self) -> None:
         response_json = {"answer": "hello there!"}
         cfg = _http_cfg(
@@ -147,8 +147,8 @@ class TestHttpTarget:
                 response_path="$.answer",
             )
         )
-        target = build_target(cfg)
-        assert isinstance(target, HttpTarget)
+        target = build_agent_harness(cfg)
+        assert isinstance(target, HttpAgentHarness)
         transport = _mock_client_with(response_json)
         async with httpx.AsyncClient(transport=transport) as client:
             target._client = client  # type: ignore[attr-defined]
@@ -165,7 +165,7 @@ class TestHttpTarget:
                 request_template='{"q": "${input}"}',
             )
         )
-        target = build_target(cfg)
+        target = build_agent_harness(cfg)
         transport = _mock_client_with({}, is_timeout=True)
         async with httpx.AsyncClient(transport=transport) as client:
             target._client = client  # type: ignore[attr-defined]
@@ -196,7 +196,7 @@ class TestHttpTarget:
                 },
             )
         )
-        target = build_target(cfg)
+        target = build_agent_harness(cfg)
         transport = _mock_client_with(response_json)
         async with httpx.AsyncClient(transport=transport) as client:
             target._client = client  # type: ignore[attr-defined]
@@ -223,7 +223,7 @@ class TestHttpTarget:
                 usage_path="$.data.usage",
             )
         )
-        target = build_target(cfg)
+        target = build_agent_harness(cfg)
         transport = _mock_client_with(response_json)
         async with httpx.AsyncClient(transport=transport) as client:
             target._client = client  # type: ignore[attr-defined]
@@ -236,7 +236,7 @@ class TestHttpTarget:
 
     async def test_regular_http_error(self) -> None:
         cfg = _http_cfg(http_overrides=dict(endpoint="http://mock/bad"))
-        target = build_target(cfg)
+        target = build_agent_harness(cfg)
         transport = _mock_client_with({}, is_error=True)
         async with httpx.AsyncClient(transport=transport) as client:
             target._client = client  # type: ignore[attr-defined]
@@ -260,16 +260,16 @@ class TestRegistry:
         from com.ai.eval.errors import ConfigError
 
         # Pydantic Literal already rejects invalid values at model_validate
-        # So we test that build_target with a known type works, and an unknown
+        # So we test that build_agent_harness with a known type works, and an unknown
         # (after registration) raises
         cfg = _otel_cfg()
-        target = build_target(cfg)
+        target = build_agent_harness(cfg)
         assert target.kind == "otel"
 
     def test_builtin_types_available(self) -> None:
-        from com.ai.eval.targets import get_registered_types
+        from com.ai.eval.agent_harness import get_registered_agent_harness_types
 
-        types = get_registered_types()
+        types = get_registered_agent_harness_types()
         assert "otel" in types
         assert "http" in types
 
@@ -280,20 +280,20 @@ class TestRegistry:
             def __init__(self, cfg):
                 self.cfg = cfg
 
-        register_target_type("unit-test-fake", lambda cfg: _Fake(cfg))
-        from com.ai.eval.targets import get_registered_types
+        register_agent_harness_type("unit-test-fake", lambda cfg: _Fake(cfg))
+        from com.ai.eval.agent_harness import get_registered_agent_harness_types
 
-        assert "unit-test-fake" in get_registered_types()
+        assert "unit-test-fake" in get_registered_agent_harness_types()
 
 
 # ---------------------------------------------------------------------------
-# TargetTrace.from_otel_spans tests
+# Transcript.from_otel_spans tests
 # ---------------------------------------------------------------------------
 
 
-class TestTargetTraceOtelConversion:
+class TestTranscriptOtelConversion:
     def test_handles_empty_spans(self) -> None:
-        trace = TargetTrace.from_otel_spans("t1", [])
+        trace = Transcript.from_otel_spans("t1", [])
         assert trace.steps == []
         assert trace.final_answer is None
 
@@ -310,7 +310,7 @@ class TestTargetTraceOtelConversion:
                 },
             }
         ]
-        trace = TargetTrace.from_otel_spans("t1", spans)
+        trace = Transcript.from_otel_spans("t1", spans)
         assert trace.final_answer == "42 is the answer"
 
     def test_preserves_attributes(self) -> None:
@@ -327,7 +327,7 @@ class TestTargetTraceOtelConversion:
                 },
             }
         ]
-        trace = TargetTrace.from_otel_spans("t1", spans)
+        trace = Transcript.from_otel_spans("t1", spans)
         step = trace.steps[0]
         assert step.attributes.get("custom.tag") == "value"
         assert step.attributes.get("tool.name") == "calculator"
@@ -346,7 +346,7 @@ class TestTargetTraceOtelConversion:
                 },
             }
         ]
-        trace = TargetTrace.from_otel_spans("t1", spans)
+        trace = Transcript.from_otel_spans("t1", spans)
         assert trace.steps[0].prompt_tokens == 100
         assert trace.steps[0].completion_tokens == 42
         assert trace.steps[0].total_tokens == 142
@@ -362,7 +362,7 @@ class TestTargetTraceOtelConversion:
                 "attributes": {"openinference.span.kind": "AGENT"},
             }
         ]
-        trace = TargetTrace.from_otel_spans("t1", spans)
+        trace = Transcript.from_otel_spans("t1", spans)
         assert trace.steps[0].error == "timeout"
 
     def test_langsmith_attributes_and_nested_outputs(self) -> None:
@@ -405,7 +405,7 @@ class TestTargetTraceOtelConversion:
                 },
             },
         ]
-        trace = TargetTrace.from_otel_spans("t1", spans)
+        trace = Transcript.from_otel_spans("t1", spans)
         assert [step.kind for step in trace.steps] == ["CHAIN", "TOOL", "LLM"]
         tool = trace.steps[1]
         assert tool.name == "create_big_activity_with_products"
@@ -418,13 +418,13 @@ class TestTargetTraceOtelConversion:
 
 
 # ---------------------------------------------------------------------------
-# TargetTrace.from_http_response tests
+# Transcript.from_http_response tests
 # ---------------------------------------------------------------------------
 
 
-class TestTargetTraceHttpConversion:
+class TestTranscriptHttpConversion:
     def test_basic(self) -> None:
-        trace = TargetTrace.from_http_response(
+        trace = Transcript.from_http_response(
             "t1", {}, final_answer="ok", run_id="r1", sample_id="s1"
         )
         assert trace.final_answer == "ok"
@@ -444,7 +444,7 @@ class TestTargetTraceHttpConversion:
             "input_path": "$.input",
             "output_path": "$.output",
         }
-        trace = TargetTrace.from_http_response(
+        trace = Transcript.from_http_response(
             "t1",
             response,
             final_answer="4",

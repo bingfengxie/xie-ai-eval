@@ -13,6 +13,8 @@ from com.ai.eval.config import (
     GraderConfig,
     TaskConfig,
     TargetConfig,
+    load_suite_config,
+    load_suite_config_from_dict,
     load_task_config,
     load_task_config_from_dict,
 )
@@ -30,8 +32,27 @@ from com.ai.eval.domain import (
     TranscriptStep,
     TrialResult,
 )
-from com.ai.eval.errors import ConfigError
-from com.ai.eval.targets.base import AgentHarness, BaseTarget
+from com.ai.eval.agent_harness import (
+    AgentHarness,
+    BaseTarget,
+    HttpAgentHarness,
+    HttpTarget,
+    OtelAgentHarness,
+    OtelTarget,
+    build_agent_harness,
+    build_target,
+)
+from com.ai.eval.errors import ConfigError, EvaluatorError, GraderError, TargetError, AgentHarnessError
+from com.ai.eval.graders import (
+    BaseEvaluator,
+    BaseGrader,
+    ExactMatchEvaluator,
+    ExactMatchGrader,
+    create_evaluator,
+    create_evaluators,
+    create_grader,
+    create_graders,
+)
 
 
 def test_canonical_types_are_primary_and_legacy_aliases_point_to_them() -> None:
@@ -60,6 +81,25 @@ def test_canonical_types_are_primary_and_legacy_aliases_point_to_them() -> None:
 
     assert AgentHarness.__name__ == "AgentHarness"
     assert BaseTarget is AgentHarness
+    assert OtelAgentHarness.__name__ == "OtelAgentHarness"
+    assert OtelTarget is OtelAgentHarness
+    assert HttpAgentHarness.__name__ == "HttpAgentHarness"
+    assert HttpTarget is HttpAgentHarness
+    assert build_target is build_agent_harness
+
+    assert BaseGrader.__name__ == "BaseGrader"
+    assert BaseEvaluator is BaseGrader
+    assert ExactMatchGrader.__name__ == "ExactMatchGrader"
+    assert ExactMatchEvaluator is ExactMatchGrader
+    assert create_grader is create_evaluator
+    assert create_graders is create_evaluators
+
+    assert GraderError.__name__ == "GraderError"
+    assert EvaluatorError is GraderError
+    assert AgentHarnessError.__name__ == "AgentHarnessError"
+    assert TargetError is AgentHarnessError
+    assert load_task_config is load_suite_config
+    assert load_task_config_from_dict is load_suite_config_from_dict
 
 
 def _suite_yaml(grader_section: str, budget_section: str = "") -> str:
@@ -67,7 +107,7 @@ def _suite_yaml(grader_section: str, budget_section: str = "") -> str:
 name: terminology-suite
 dataset:
   path: data.jsonl
-target:
+agent_harness:
   type: otel
   otel: {{service_name: demo}}
 {grader_section}
@@ -87,7 +127,7 @@ def test_yaml_accepts_canonical_graders_and_timeout(
         encoding="utf-8",
     )
 
-    config = load_task_config(config_path)
+    config = load_suite_config(config_path)
 
     assert isinstance(config, EvaluationSuiteConfig)
     assert [grader.name for grader in config.graders] == ["answer"]
@@ -101,14 +141,21 @@ def test_yaml_still_accepts_legacy_evaluators_and_timeout(
 ) -> None:
     config_path = tmp_path / "legacy.yaml"
     config_path.write_text(
-        _suite_yaml(
-            "evaluators:\n  - {type: contains, name: answer}\n",
-            "budget: {per_sample_timeout_s: 45}\n",
-        ),
+        """
+name: legacy-suite
+dataset:
+  path: data.jsonl
+target:
+  type: otel
+  otel: {service_name: demo}
+evaluators:
+  - {type: contains, name: answer}
+budget: {per_sample_timeout_s: 45}
+""",
         encoding="utf-8",
     )
 
-    config = load_task_config(config_path)
+    config = load_suite_config(config_path)
 
     assert isinstance(config, TaskConfig)
     assert [grader.name for grader in config.graders] == ["answer"]
@@ -118,11 +165,11 @@ def test_yaml_still_accepts_legacy_evaluators_and_timeout(
 
 
 def test_load_from_dict_accepts_canonical_graders(tmp_path: Path) -> None:
-    config = load_task_config_from_dict(
+    config = load_suite_config_from_dict(
         {
             "name": "dict-suite",
             "dataset": {"path": "data.jsonl"},
-            "target": {"type": "otel"},
+            "agent_harness": {"type": "otel"},
             "graders": [{"type": "exact_match"}],
         },
         base_dir=tmp_path,
@@ -139,7 +186,7 @@ def test_duplicate_grader_names_are_still_rejected(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     with pytest.raises(ConfigError, match="duplicate"):
-        load_task_config(config_path)
+        load_suite_config(config_path)
 
 
 def test_providing_both_graders_and_evaluators_is_rejected(tmp_path: Path) -> None:
@@ -154,8 +201,8 @@ evaluators: [{type: contains}]
 """,
         encoding="utf-8",
     )
-    with pytest.raises(ConfigError, match="invalid task config"):
-        load_task_config(config_path)
+    with pytest.raises(ConfigError, match="invalid evaluation suite config"):
+        load_suite_config(config_path)
 
 
 def test_yaml_accepts_canonical_agent_harness_and_legacy_target(
@@ -171,7 +218,7 @@ graders: [{type: contains}]
 """,
         encoding="utf-8",
     )
-    canonical = load_task_config(canonical_path)
+    canonical = load_suite_config(canonical_path)
     assert isinstance(canonical.agent_harness, AgentHarnessConfig)
     assert canonical.agent_harness.name == "demo"
     assert canonical.target is canonical.agent_harness
@@ -186,7 +233,7 @@ evaluators: [{type: contains}]
 """,
         encoding="utf-8",
     )
-    legacy = load_task_config(legacy_path)
+    legacy = load_suite_config(legacy_path)
     assert legacy.agent_harness.name == "demo"
     assert legacy.target is legacy.agent_harness
 
@@ -203,8 +250,8 @@ graders: [{type: contains}]
 """,
         encoding="utf-8",
     )
-    with pytest.raises(ConfigError, match="invalid task config"):
-        load_task_config(config_path)
+    with pytest.raises(ConfigError, match="invalid evaluation suite config"):
+        load_suite_config(config_path)
 
 
 def test_legacy_properties_remain_writable(tmp_path: Path) -> None:
@@ -219,7 +266,7 @@ budget: {per_sample_timeout_s: 10}
 """,
         encoding="utf-8",
     )
-    config = load_task_config(config_path)
+    config = load_suite_config(config_path)
     config.evaluators = [GraderConfig(type="exact_match")]
     config.budget.per_sample_timeout_s = 20.0
     assert [grader.type for grader in config.graders] == ["exact_match"]
@@ -238,5 +285,22 @@ budget: {per_trial_timeout_s: 10, per_sample_timeout_s: 20}
 """,
         encoding="utf-8",
     )
-    with pytest.raises(ConfigError, match="invalid task config"):
-        load_task_config(config_path)
+    with pytest.raises(ConfigError, match="invalid evaluation suite config"):
+        load_suite_config(config_path)
+
+
+def test_legacy_module_paths_still_import_aliases() -> None:
+    from com.ai.eval.evaluators.rules import ExactMatchEvaluator
+    from com.ai.eval.targets.otel_target import OtelTarget
+
+    assert ExactMatchEvaluator is ExactMatchGrader
+    assert OtelTarget is OtelAgentHarness
+
+
+def test_example_configs_use_canonical_terms() -> None:
+    config_root = Path(__file__).resolve().parents[1] / "examples" / "configs"
+    for path in sorted(config_root.glob("*.yaml")):
+        config = load_suite_config(path)
+        assert isinstance(config, EvaluationSuiteConfig)
+        assert config.graders
+        assert isinstance(config.agent_harness, AgentHarnessConfig)

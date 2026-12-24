@@ -26,13 +26,13 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 
 from ..domain import (
-    EvalSample,
+    Task,
     HitlInfo,
-    MetricResult,
-    RunRecord,
+    GraderResult,
+    EvaluationRun,
     RunSummary,
-    SampleResult,
-    TargetResult,
+    TrialResult,
+    AgentRunResult,
 )
 from ..errors import StoreError
 from ..hitl import aggregate_hitl_state
@@ -116,7 +116,7 @@ class PostgresStore:
     def _dump(model: Any) -> str:
         return model.model_dump_json()
 
-    def upsert_run(self, run: RunRecord) -> None:
+    def upsert_run(self, run: EvaluationRun) -> None:
         summary = self._dump(run.summary) if run.summary is not None else None
         try:
             with self._lock, self._conn.transaction():
@@ -147,8 +147,8 @@ class PostgresStore:
         except psycopg.Error as exc:
             raise StoreError(f"failed to save run {run.id}: {exc}") from exc
 
-    def save_run(self, run: RunRecord, samples: Iterable[SampleResult]) -> None:
-        sample_list = list(samples)
+    def save_run(self, run: EvaluationRun, trials: Iterable[TrialResult]) -> None:
+        trial_list = list(trials)
         summary = self._dump(run.summary) if run.summary is not None else None
         try:
             with self._lock, self._conn.transaction():
@@ -184,8 +184,8 @@ class PostgresStore:
                 )
                 self._conn.execute("DELETE FROM samples WHERE run_id = %s", (run.id,))
 
-                for position, sample_result in enumerate(sample_list):
-                    target = sample_result.target
+                for position, trial_result in enumerate(trial_list):
+                    target = trial_result.agent_harness
                     chain = list(target.hitl_chain or [])
                     if not chain and target.hitl is not None:
                         chain = [target.hitl]
@@ -200,11 +200,11 @@ class PostgresStore:
                         """,
                         (
                             run.id,
-                            sample_result.sample.id,
+                            trial_result.task.id,
                             position,
                             target.status,
-                            sample_result.passed,
-                            self._dump(sample_result.sample),
+                            trial_result.passed,
+                            self._dump(trial_result.task),
                             self._dump(target),
                             target.latency_ms,
                             target.total_tokens,
@@ -244,7 +244,7 @@ class PostgresStore:
                             """,
                             (
                                 run.id,
-                                sample_result.sample.id,
+                                trial_result.task.id,
                                 interaction.seq,
                                 interaction.state,
                                 interaction.action,
@@ -267,7 +267,7 @@ class PostgresStore:
                                 interaction.inferred,
                             ),
                         )
-                    for metric_position, metric in enumerate(sample_result.metrics):
+                    for metric_position, metric in enumerate(trial_result.metrics):
                         self._conn.execute(
                             """
                             INSERT INTO sample_metrics
@@ -277,9 +277,9 @@ class PostgresStore:
                             """,
                             (
                                 run.id,
-                                sample_result.sample.id,
+                                trial_result.task.id,
                                 metric_position,
-                                metric.evaluator,
+                                metric.grader,
                                 metric.metric,
                                 metric.score,
                                 metric.passed,
@@ -292,7 +292,7 @@ class PostgresStore:
         except psycopg.Error as exc:
             raise StoreError(f"failed to save run {run.id}: {exc}") from exc
 
-    def get_run(self, run_id: str) -> RunRecord | None:
+    def get_run(self, run_id: str) -> EvaluationRun | None:
         try:
             with self._lock:
                 row = self._conn.execute(
@@ -304,7 +304,7 @@ class PostgresStore:
             return None
         return self._row_to_run(row)
 
-    def list_runs(self, limit: int = 50) -> list[RunRecord]:
+    def list_runs(self, limit: int = 50) -> list[EvaluationRun]:
         try:
             with self._lock:
                 rows = self._conn.execute(
@@ -315,7 +315,7 @@ class PostgresStore:
             raise StoreError(f"failed to list runs: {exc}") from exc
         return [self._row_to_run(row) for row in rows]
 
-    def get_sample_results(self, run_id: str) -> list[SampleResult]:
+    def get_trial_results(self, run_id: str) -> list[TrialResult]:
         try:
             with self._lock:
                 rows = self._conn.execute(
@@ -335,11 +335,11 @@ class PostgresStore:
         except psycopg.Error as exc:
             raise StoreError(f"failed to load samples for {run_id}: {exc}") from exc
 
-        metrics_by_sample: dict[str, list[MetricResult]] = {}
+        graders_by_trial: dict[str, list[GraderResult]] = {}
         for row in metric_rows:
-            metrics_by_sample.setdefault(row["sample_id"], []).append(
-                MetricResult(
-                    evaluator=row["evaluator"],
+            graders_by_trial.setdefault(row["sample_id"], []).append(
+                GraderResult(
+                    grader=row["evaluator"],
                     metric=row["metric"],
                     score=row["score"],
                     passed=bool(row["passed"]),
@@ -348,9 +348,9 @@ class PostgresStore:
                 )
             )
 
-        hitl_by_sample: dict[str, list[HitlInfo]] = {}
+        hitl_by_trial: dict[str, list[HitlInfo]] = {}
         for row in hitl_rows:
-            hitl_by_sample.setdefault(row["sample_id"], []).append(
+            hitl_by_trial.setdefault(row["sample_id"], []).append(
                 HitlInfo(
                     seq=row["seq"],
                     state=row["state"],
@@ -370,22 +370,25 @@ class PostgresStore:
                 )
             )
 
-        results: list[SampleResult] = []
+        results: list[TrialResult] = []
         for row in rows:
-            target = TargetResult.model_validate_json(row["target_json"])
-            chain = hitl_by_sample.get(row["sample_id"])
+            agent_run = AgentRunResult.model_validate_json(row["target_json"])
+            chain = hitl_by_trial.get(row["sample_id"])
             if chain:
-                target.hitl_chain = chain
-                target.hitl = chain[-1]
+                agent_run.hitl_chain = chain
+                agent_run.hitl = chain[-1]
             results.append(
-                SampleResult(
-                    sample=EvalSample.model_validate_json(row["sample_json"]),
-                    target=target,
-                    metrics=metrics_by_sample.get(row["sample_id"], []),
+                TrialResult(
+                    task=Task.model_validate_json(row["sample_json"]),
+                    agent_harness=agent_run,
+                    metrics=graders_by_trial.get(row["sample_id"], []),
                     passed=bool(row["passed"]),
                 )
             )
         return results
+
+    # Temporary compatibility alias (removed in the contract ticket).
+    get_sample_results = get_trial_results
 
     def delete_run(self, run_id: str) -> bool:
         try:
@@ -833,8 +836,8 @@ class PostgresStore:
             raise StoreError(f"failed to count OTLP traces: {exc}") from exc
 
     @staticmethod
-    def _row_to_run(row: dict[str, Any]) -> RunRecord:
-        return RunRecord(
+    def _row_to_run(row: dict[str, Any]) -> EvaluationRun:
+        return EvaluationRun(
             id=row["id"],
             task_name=row["task_name"],
             target_name=row["target_name"],

@@ -6,7 +6,7 @@ import html
 from datetime import datetime
 from typing import Any
 
-from ..domain import SampleResult
+from ..domain import TrialResult
 
 
 def fmt_time(timestamp: float | None) -> str:
@@ -35,29 +35,29 @@ def truncate_text(value: Any, limit: int = 1200) -> str:
     return text[:limit] + f"\n... <truncated {len(text) - limit} chars>"
 
 
-def metric_value(sample: SampleResult, name: str) -> float | None:
-    for metric in sample.metrics:
+def metric_value(trial: TrialResult, name: str) -> float | None:
+    for metric in trial.metrics:
         if metric.metric == name:
             return metric.score
     return None
 
 
-def sample_mean_score(sample: SampleResult) -> float | None:
-    if not sample.metrics:
+def trial_mean_score(trial: TrialResult) -> float | None:
+    if not trial.metrics:
         return None
-    return sum(metric.score for metric in sample.metrics) / len(sample.metrics)
+    return sum(metric.score for metric in trial.metrics) / len(trial.metrics)
 
 
-def trace_lines(sample: SampleResult, limit: int = 12) -> list[str]:
+def trace_lines(trial: TrialResult, limit: int = 12) -> list[str]:
     lines = []
-    for step in sample.target.trace.steps[:limit]:
+    for step in trial.agent_harness.trace.steps[:limit]:
         detail = step.output if step.output is not None else step.error
         lines.append(
             f"[{step.kind}] {step.name or '-'} ({step.duration_ms:.1f} ms): "
             f"{truncate_text(detail, 300)}"
         )
-    if len(sample.target.trace.steps) > limit:
-        lines.append(f"... {len(sample.target.trace.steps) - limit} more steps")
+    if len(trial.agent_harness.trace.steps) > limit:
+        lines.append(f"... {len(trial.agent_harness.trace.steps) - limit} more steps")
     return lines
 
 
@@ -77,3 +77,6 @@ def delta_text(value: float | None, *, percent: bool = False) -> str:
     if value is None:
         return "-"
     return f"{value:+.2%}" if percent else f"{value:+.4f}"
+
+# Temporary compatibility alias (removed in the contract ticket).
+sample_mean_score = trial_mean_score

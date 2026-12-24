@@ -5,12 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 
-from ..domain import EvalSample
+from ..domain import Task
 
 
-def dataset_fingerprint(samples: list[EvalSample]) -> str:
+def dataset_fingerprint(tasks: list[Task]) -> str:
     payload = json.dumps(
-        [sample.model_dump(mode="json") for sample in samples],
+        [task.model_dump(mode="json") for task in tasks],
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),

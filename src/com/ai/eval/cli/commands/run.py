@@ -7,7 +7,7 @@ import asyncio
 import json
 
 from ...application import EvalPlatform, RunOutcome
-from ...config import TaskConfig, load_task_config
+from ...config import EvaluationSuiteConfig, load_suite_config
 from ...errors import EvalError
 from ..console import print_outcome, progress_printer
 from ..context import platform_from_args
@@ -15,7 +15,7 @@ from ..context import platform_from_args
 
 def run_config(
     platform: EvalPlatform,
-    config: TaskConfig,
+    config: EvaluationSuiteConfig,
     *,
     run_id: str | None,
     output_dir: str | None,
@@ -36,7 +36,7 @@ def run_config(
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    configs = [load_task_config(path) for path in args.config]
+    configs = [load_suite_config(path) for path in args.config]
     if args.run_id and len(configs) > 1:
         raise EvalError("--run-id can only be used with a single --config")
     if args.workers < 1:

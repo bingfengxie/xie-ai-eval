@@ -3,169 +3,169 @@ from __future__ import annotations
 from com.ai.eval.config import (
     BudgetConfig,
     ConcurrencyConfig,
-    EvaluatorConfig,
+    GraderConfig,
     RetryConfig,
 )
-from com.ai.eval.domain import EvalSample, MetricResult
-from com.ai.eval.evaluators.base import BaseEvaluator, EvalContext
-from com.ai.eval.evaluators.rules import ExactMatchEvaluator
+from com.ai.eval.domain import Task, GraderResult
+from com.ai.eval.graders.base import BaseGrader, EvalContext
+from com.ai.eval.graders.rules import ExactMatchGrader
 from com.ai.eval.execution.engine import ExecutionEngine
-from tests.support import FixedTarget, FlakyTarget
+from tests.support import FixedAgentHarness, FlakyAgentHarness
 
 
-def _samples(count: int, expected: str = "ok") -> list[EvalSample]:
+def _samples(count: int, expected: str = "ok") -> list[Task]:
     return [
-        EvalSample(id=f"s{index}", input=f"q{index}", expected=expected)
+        Task(id=f"s{index}", input=f"q{index}", expected=expected)
         for index in range(count)
     ]
 
 
-def _exact_config() -> EvaluatorConfig:
-    return EvaluatorConfig(type="exact_match")
+def _exact_config() -> GraderConfig:
+    return GraderConfig(type="exact_match")
 
 
-class BoomEvaluator(BaseEvaluator):
+class BoomGrader(BaseGrader):
     type = "boom"
     default_threshold = 0.0
 
     async def evaluate(
         self, context: EvalContext
-    ) -> MetricResult:  # pragma: no cover - raises
-        raise RuntimeError("evaluator exploded")
+    ) -> GraderResult:  # pragma: no cover - raises
+        raise RuntimeError("grader exploded")
 
 
 async def test_retry_succeeds_and_aggregates_usage() -> None:
-    target = FlakyTarget(fail_times=1, output="ok", tokens=10, cost=0.001)
+    target = FlakyAgentHarness(fail_times=1, output="ok", tokens=10, cost=0.001)
     engine = ExecutionEngine(
         target,
-        [ExactMatchEvaluator(_exact_config())],
+        [ExactMatchGrader(_exact_config())],
         retries=RetryConfig(max_attempts=2, initial_backoff_s=0),
         concurrency=ConcurrencyConfig(shards=1, max_concurrency=1),
     )
     results = await engine.run(_samples(1))
     result = results[0]
-    assert result.target.status == "success"
-    assert result.target.attempts == 2
-    assert result.target.total_tokens == 20
-    assert result.target.cost_usd == 0.002
+    assert result.agent_harness.status == "success"
+    assert result.agent_harness.attempts == 2
+    assert result.agent_harness.total_tokens == 20
+    assert result.agent_harness.cost_usd == 0.002
     assert result.passed is True
 
 
 async def test_retry_disabled_returns_failure() -> None:
-    target = FlakyTarget(fail_times=1, output="ok", tokens=10)
+    target = FlakyAgentHarness(fail_times=1, output="ok", tokens=10)
     engine = ExecutionEngine(
         target,
-        [ExactMatchEvaluator(_exact_config())],
+        [ExactMatchGrader(_exact_config())],
         retries=RetryConfig(max_attempts=1),
         concurrency=ConcurrencyConfig(shards=1, max_concurrency=1),
     )
     result = (await engine.run(_samples(1)))[0]
-    assert result.target.status == "error"
-    assert result.target.attempts == 1
+    assert result.agent_harness.status == "error"
+    assert result.agent_harness.attempts == 1
     assert result.metrics == []
     assert result.passed is False
 
 
 async def test_timeout_is_reported() -> None:
-    target = FixedTarget(output="ok", delay=0.2)
+    target = FixedAgentHarness(output="ok", delay=0.2)
     engine = ExecutionEngine(
         target,
-        [ExactMatchEvaluator(_exact_config())],
-        budget=BudgetConfig(per_sample_timeout_s=0.01),
+        [ExactMatchGrader(_exact_config())],
+        budget=BudgetConfig(per_trial_timeout_s=0.01),
         retries=RetryConfig(max_attempts=2, initial_backoff_s=0),
         concurrency=ConcurrencyConfig(shards=1, max_concurrency=1),
     )
     result = (await engine.run(_samples(1)))[0]
-    assert result.target.status == "timeout"
-    assert "timed out" in (result.target.error or "")
-    assert result.target.attempts == 2
+    assert result.agent_harness.status == "timeout"
+    assert "timed out" in (result.agent_harness.error or "")
+    assert result.agent_harness.attempts == 2
     assert result.passed is False
 
 
 async def test_token_budget_skips_remaining_samples() -> None:
-    target = FixedTarget(output="ok", tokens=10)
+    target = FixedAgentHarness(output="ok", tokens=10)
     engine = ExecutionEngine(
         target,
-        [ExactMatchEvaluator(_exact_config())],
+        [ExactMatchGrader(_exact_config())],
         budget=BudgetConfig(max_tokens=10),
         retries=RetryConfig(max_attempts=1),
         concurrency=ConcurrencyConfig(shards=1, max_concurrency=1),
     )
     results = await engine.run(_samples(4))
-    assert [result.target.status for result in results] == [
+    assert [result.agent_harness.status for result in results] == [
         "success",
         "skipped",
         "skipped",
         "skipped",
     ]
     assert results[1].metrics == []
-    assert "token budget" in (results[1].target.error or "")
+    assert "token budget" in (results[1].agent_harness.error or "")
 
 
 async def test_cost_budget_skips_remaining_samples() -> None:
-    target = FixedTarget(output="ok", cost=0.5)
+    target = FixedAgentHarness(output="ok", cost=0.5)
     engine = ExecutionEngine(
         target,
-        [ExactMatchEvaluator(_exact_config())],
+        [ExactMatchGrader(_exact_config())],
         budget=BudgetConfig(max_cost_usd=0.5),
         retries=RetryConfig(max_attempts=1),
         concurrency=ConcurrencyConfig(shards=1, max_concurrency=1),
     )
     results = await engine.run(_samples(2))
-    assert results[0].target.status == "success"
-    assert results[1].target.status == "skipped"
-    assert "cost budget" in (results[1].target.error or "")
+    assert results[0].agent_harness.status == "success"
+    assert results[1].agent_harness.status == "skipped"
+    assert "cost budget" in (results[1].agent_harness.error or "")
 
 
 async def test_zero_wall_clock_budget_skips_all() -> None:
-    target = FixedTarget(output="ok")
+    target = FixedAgentHarness(output="ok")
     engine = ExecutionEngine(
         target,
-        [ExactMatchEvaluator(_exact_config())],
+        [ExactMatchGrader(_exact_config())],
         budget=BudgetConfig(max_seconds=0),
         retries=RetryConfig(max_attempts=1),
         concurrency=ConcurrencyConfig(shards=2, max_concurrency=2),
     )
     results = await engine.run(_samples(3))
-    assert all(result.target.status == "skipped" for result in results)
+    assert all(result.agent_harness.status == "skipped" for result in results)
 
 
 async def test_concurrency_is_bounded_and_order_preserved() -> None:
     tracker: dict = {}
-    target = FixedTarget(output="ok", delay=0.02, tracker=tracker)
+    target = FixedAgentHarness(output="ok", delay=0.02, tracker=tracker)
     engine = ExecutionEngine(
         target,
-        [ExactMatchEvaluator(_exact_config())],
+        [ExactMatchGrader(_exact_config())],
         retries=RetryConfig(max_attempts=1),
         concurrency=ConcurrencyConfig(shards=3, max_concurrency=2),
     )
     results = await engine.run(_samples(6))
     assert tracker["max_active"] == 2
-    assert [result.sample.id for result in results] == [
+    assert [result.task.id for result in results] == [
         f"s{index}" for index in range(6)
     ]
 
 
 async def test_evaluator_error_is_isolated() -> None:
-    target = FixedTarget(output="ok")
+    target = FixedAgentHarness(output="ok")
     engine = ExecutionEngine(
         target,
-        [BoomEvaluator(EvaluatorConfig(type="boom"))],
+        [BoomGrader(GraderConfig(type="boom"))],
         retries=RetryConfig(max_attempts=1),
         concurrency=ConcurrencyConfig(shards=1, max_concurrency=1),
     )
     result = (await engine.run(_samples(1)))[0]
-    assert result.target.status == "success"
+    assert result.agent_harness.status == "success"
     assert result.passed is False
     assert result.metrics[0].passed is False
-    assert "evaluator error" in result.metrics[0].reason
+    assert "grader error" in result.metrics[0].reason
 
 
 async def test_optional_metric_does_not_fail_sample() -> None:
-    target = FixedTarget(output="wrong")
-    required = ExactMatchEvaluator(EvaluatorConfig(type="exact_match", name="required"))
-    optional = ExactMatchEvaluator(
-        EvaluatorConfig(type="exact_match", name="optional", required=False)
+    target = FixedAgentHarness(output="wrong")
+    required = ExactMatchGrader(GraderConfig(type="exact_match", name="required"))
+    optional = ExactMatchGrader(
+        GraderConfig(type="exact_match", name="optional", required=False)
     )
     engine = ExecutionEngine(
         target,
@@ -178,7 +178,7 @@ async def test_optional_metric_does_not_fail_sample() -> None:
     assert result.metrics[1].passed is False
     assert result.passed is False
 
-    matching = FixedTarget(output="ok")
+    matching = FixedAgentHarness(output="ok")
     engine = ExecutionEngine(
         matching,
         [required, optional],
@@ -190,9 +190,9 @@ async def test_optional_metric_does_not_fail_sample() -> None:
 
 
 async def test_optional_only_metrics_pass_sample() -> None:
-    target = FixedTarget(output="wrong")
-    optional = ExactMatchEvaluator(
-        EvaluatorConfig(type="exact_match", name="optional", required=False)
+    target = FixedAgentHarness(output="wrong")
+    optional = ExactMatchGrader(
+        GraderConfig(type="exact_match", name="optional", required=False)
     )
     engine = ExecutionEngine(
         target,
@@ -207,8 +207,8 @@ async def test_optional_only_metrics_pass_sample() -> None:
 
 async def test_empty_samples_returns_empty() -> None:
     engine = ExecutionEngine(
-        FixedTarget(),
-        [ExactMatchEvaluator(_exact_config())],
+        FixedAgentHarness(),
+        [ExactMatchGrader(_exact_config())],
         concurrency=ConcurrencyConfig(shards=1, max_concurrency=1),
     )
     assert await engine.run([]) == []

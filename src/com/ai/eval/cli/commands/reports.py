@@ -44,7 +44,7 @@ def cmd_badcases(args: argparse.Namespace) -> int:
             for line in exported.read_text(encoding="utf-8").splitlines()
             if line.strip()
         )
-        print(f"exported {count} sample(s) to {content}")
+        print(f"exported {count} trial(s) to {content}")
     else:
         print(content, end="")
     return 0

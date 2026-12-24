@@ -1,7 +1,7 @@
 """Decode standard OTLP/HTTP trace payloads (protobuf or JSON) to span dicts.
 
 The output is deliberately close to the OTel collector JSON wire shape used by
-:meth:`TargetTrace.from_otel_spans`, but timestamps are ints and attributes are
+:meth:`Transcript.from_otel_spans`, but timestamps are ints and attributes are
 plain Python values.
 """
 

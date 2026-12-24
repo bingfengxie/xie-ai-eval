@@ -15,12 +15,12 @@ class DatasetError(EvalError):
     """Invalid or unreadable evaluation dataset."""
 
 
-class TargetError(EvalError):
+class AgentHarnessError(EvalError):
     """The system under test failed."""
 
 
-class EvaluatorError(EvalError):
-    """An evaluator could not produce a score."""
+class GraderError(EvalError):
+    """A Grader could not produce a score."""
 
 
 class StoreError(EvalError):
@@ -33,3 +33,8 @@ class BudgetExceeded(EvalError):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+# Temporary compatibility aliases (removed in the contract ticket).
+TargetError = AgentHarnessError
+EvaluatorError = GraderError

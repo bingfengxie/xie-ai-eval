@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 
-from com.ai.eval.config import EvaluatorConfig
-from com.ai.eval.evaluators import judge as judge_module
-from com.ai.eval.evaluators.judge import LLMJudgeEvaluator
+from com.ai.eval.config import GraderConfig
+from com.ai.eval.graders import judge as judge_module
+from com.ai.eval.graders.judge import LLMJudgeGrader
 from tests.support import make_context
 
 _GOOD_JSON = json.dumps(
@@ -14,8 +14,8 @@ _GOOD_JSON = json.dumps(
 )
 
 
-def _config(**params) -> EvaluatorConfig:
-    return EvaluatorConfig(type="llm_judge", params=params)
+def _config(**params) -> GraderConfig:
+    return GraderConfig(type="llm_judge", params=params)
 
 
 async def test_judge_uses_xie_eval_key_by_default(monkeypatch) -> None:
@@ -32,7 +32,7 @@ async def test_judge_uses_xie_eval_key_by_default(monkeypatch) -> None:
         endpoint="https://api.deepseek.com/v1",
         model="deepseek-flash",
     )
-    metric = await LLMJudgeEvaluator(config).evaluate(
+    metric = await LLMJudgeGrader(config).evaluate(
         make_context(output="Paris", expected="Paris", config=config)
     )
 
@@ -52,7 +52,7 @@ async def test_judge_literal_params_api_key_wins_over_default(monkeypatch) -> No
 
     monkeypatch.setattr(judge_module, "_http_chat", fake_chat)
     config = _config(api_key="sk-explicit")
-    await LLMJudgeEvaluator(config).evaluate(
+    await LLMJudgeGrader(config).evaluate(
         make_context(output="x", expected="x", config=config)
     )
     assert seen["api_key"] == "sk-explicit"
@@ -69,7 +69,7 @@ async def test_judge_env_name_params_api_key_wins_over_default(monkeypatch) -> N
 
     monkeypatch.setattr(judge_module, "_http_chat", fake_chat)
     config = _config(api_key="OTHER_JUDGE_KEY")
-    await LLMJudgeEvaluator(config).evaluate(
+    await LLMJudgeGrader(config).evaluate(
         make_context(output="x", expected="x", config=config)
     )
     assert seen["api_key"] == "sk-other-env"
@@ -86,7 +86,7 @@ async def test_judge_missing_key_fails_without_calling_api(monkeypatch) -> None:
 
     monkeypatch.setattr(judge_module, "_http_chat", fake_chat)
     config = _config()
-    metric = await LLMJudgeEvaluator(config).evaluate(
+    metric = await LLMJudgeGrader(config).evaluate(
         make_context(output="x", expected="x", config=config)
     )
     assert called is False

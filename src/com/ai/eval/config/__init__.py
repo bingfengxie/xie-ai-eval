@@ -1,6 +1,11 @@
 """Evaluation suite configuration: schema, loading and secret redaction."""
 
-from .loader import load_task_config, load_task_config_from_dict
+from .loader import (
+    load_suite_config,
+    load_suite_config_from_dict,
+    load_task_config,
+    load_task_config_from_dict,
+)
 from .models import (
     AgentHarnessConfig,
     AlertingConfig,
@@ -38,6 +43,8 @@ __all__ = [
     "RetryConfig",
     "TargetConfig",
     "TaskConfig",
+    "load_suite_config",
+    "load_suite_config_from_dict",
     "load_task_config",
     "load_task_config_from_dict",
     "redact_config",

@@ -8,13 +8,13 @@ from pydantic import BaseModel, Field
 
 from .sample import Task
 from .status import SampleStatus
-from .trace import TargetResult
+from .trace import AgentRunResult
 
 
 class GraderResult(BaseModel):
     """One Grader's verdict on one Trial."""
 
-    evaluator: str
+    grader: str
     metric: str
     score: float = 0.0
     passed: bool = False
@@ -23,14 +23,14 @@ class GraderResult(BaseModel):
 
 
 class TrialResult(BaseModel):
-    sample: Task
-    target: TargetResult
+    task: Task
+    agent_harness: AgentRunResult
     metrics: list[GraderResult] = Field(default_factory=list)
     passed: bool = False
 
     @property
     def status(self) -> SampleStatus:
-        return self.target.status
+        return self.agent_harness.status
 
     def failed_metrics(self) -> list[GraderResult]:
         return [metric for metric in self.metrics if not metric.passed]

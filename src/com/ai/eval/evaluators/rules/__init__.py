@@ -1,19 +1,4 @@
-"""Deterministic rule-based evaluators."""
+"""Compatibility shim: use ``com.ai.eval.graders.rules``."""
 
-from .structured import (
-    JSONSchemaEvaluator,
-    NumericEvaluator,
-    RetrievalHitEvaluator,
-    ToolCallEvaluator,
-)
-from .text import ContainsEvaluator, ExactMatchEvaluator, RegexEvaluator
-
-__all__ = [
-    "ContainsEvaluator",
-    "ExactMatchEvaluator",
-    "JSONSchemaEvaluator",
-    "NumericEvaluator",
-    "RegexEvaluator",
-    "RetrievalHitEvaluator",
-    "ToolCallEvaluator",
-]
+from com.ai.eval.graders.rules import *  # noqa: F401,F403
+from com.ai.eval.graders.rules import __all__

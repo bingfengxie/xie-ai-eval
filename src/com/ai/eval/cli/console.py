@@ -6,7 +6,7 @@ import sys
 from datetime import datetime
 
 from ..application import RunOutcome
-from ..domain import SampleResult
+from ..domain import TrialResult
 
 
 def format_time(timestamp: float | None) -> str:
@@ -20,25 +20,25 @@ def pct(value: float) -> str:
 
 
 def progress_printer(task_name: str):
-    def callback(completed: int, total: int, result: SampleResult) -> None:
-        sample_status = result.target.status
-        if sample_status == "hitl_pending":
+    def callback(completed: int, total: int, result: TrialResult) -> None:
+        trial_status = result.agent_harness.status
+        if trial_status == "hitl_pending":
             status = "HITL"
-        elif sample_status == "hitl_expired":
+        elif trial_status == "hitl_expired":
             status = "EXPIRED"
-        elif sample_status == "hitl_cancelled":
+        elif trial_status == "hitl_cancelled":
             status = "HITL_CANCEL"
         elif result.passed:
             status = "PASS"
-        elif sample_status == "skipped":
+        elif trial_status == "skipped":
             status = "SKIP"
         else:
             status = "FAIL"
         metrics = " ".join(
             f"{metric.metric}={metric.score:.2f}" for metric in result.metrics
         )
-        detail = result.target.error or ""
-        hitl = result.target.hitl
+        detail = result.agent_harness.error or ""
+        hitl = result.agent_harness.hitl
         hitl_suffix = ""
         if hitl is not None:
             tool_names = ",".join(
@@ -49,7 +49,7 @@ def progress_printer(task_name: str):
             hitl_suffix = f" hitl={hitl.state}"
             if tool_names:
                 hitl_suffix += f" tools={tool_names}"
-            chain_size = len(result.target.hitl_chain)
+            chain_size = len(result.agent_harness.hitl_chain)
             if chain_size > 1:
                 hitl_suffix += f" rounds={chain_size}"
             if hitl.reason:
@@ -64,7 +64,7 @@ def progress_printer(task_name: str):
             f" error={detail[:300]}" if detail else ""
         )
         print(
-            f"[{task_name}] {completed}/{total} {result.sample.id} "
+            f"[{task_name}] {completed}/{total} {result.task.id} "
             f"{status} {metrics}{suffix}".rstrip(),
             flush=True,
         )
@@ -76,16 +76,16 @@ def print_outcome(outcome: RunOutcome) -> None:
     summary = outcome.run.summary
     print()
     print(f"Run:       {outcome.run.id}")
-    print(f"Task:      {outcome.run.task_name}")
-    print(f"Target:    {outcome.run.target_name}")
+    print(f"Suite:     {outcome.run.task_name}")
+    print(f"Agent harness: {outcome.run.target_name}")
     print(f"Status:    {outcome.run.status}")
     if summary is not None:
         print(
-            f"Samples:   {summary.passed}/{summary.total} passed "
+            f"Trials:   {summary.passed}/{summary.total} passed "
             f"({pct(summary.pass_rate)})"
         )
         if summary.pending:
-            print(f"Pending:   {summary.pending} HITL sample(s)")
+            print(f"Pending:   {summary.pending} HITL trial(s)")
         print(f"Score:     {summary.overall_score:.4f}")
         print(
             f"Latency:   avg {summary.avg_latency_ms:.1f} ms, "

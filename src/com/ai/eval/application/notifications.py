@@ -9,7 +9,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from ..domain import RunRecord
+from ..domain import EvaluationRun
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ def default_webhook_sender(url: str, payload: dict[str, Any]) -> None:
 async def notify_webhook(
     sender: WebhookSender,
     url: str,
-    run: RunRecord,
+    run: EvaluationRun,
 ) -> None:
     payload = {
         "run_id": run.id,

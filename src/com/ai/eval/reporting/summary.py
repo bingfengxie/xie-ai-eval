@@ -1,31 +1,31 @@
-"""Aggregation of per-sample metrics into a run summary and alerts."""
+"""Aggregation of per-trial metrics into a run summary and alerts."""
 
 from __future__ import annotations
 
 import time
 from dataclasses import dataclass
 
-from ..config import EvaluatorConfig
-from ..domain import Alert, MetricSummary, RunStatus, RunSummary, SampleResult
+from ..config import GraderConfig
+from ..domain import Alert, MetricSummary, RunStatus, RunSummary, TrialResult
 
 
 @dataclass(frozen=True)
 class MetricMeta:
     metric: str
-    evaluator: str
+    grader: str
     required: bool = True
     weight: float = 1.0
 
 
-def metric_metas_from_config(evaluators: list[EvaluatorConfig]) -> list[MetricMeta]:
+def metric_metas_from_config(graders: list[GraderConfig]) -> list[MetricMeta]:
     return [
         MetricMeta(
             metric=config.name or config.type,
-            evaluator=config.type,
+            grader=config.type,
             required=config.required,
             weight=config.weight,
         )
-        for config in evaluators
+        for config in graders
     ]
 
 
@@ -43,7 +43,7 @@ def _percentile(values: list[float], fraction: float) -> float:
 
 
 def build_summary(
-    results: list[SampleResult],
+    results: list[TrialResult],
     metas: list[MetricMeta],
     *,
     thresholds: dict[str, float] | None = None,
@@ -52,24 +52,24 @@ def build_summary(
 ) -> RunSummary:
     thresholds = thresholds or {}
     total = len(results)
-    succeeded = sum(1 for item in results if item.target.status == "success")
-    failed = sum(1 for item in results if item.target.status in {"error", "timeout"})
-    skipped = sum(1 for item in results if item.target.status == "skipped")
+    succeeded = sum(1 for item in results if item.agent_harness.status == "success")
+    failed = sum(1 for item in results if item.agent_harness.status in {"error", "timeout"})
+    skipped = sum(1 for item in results if item.agent_harness.status == "skipped")
     pending = sum(
         1
         for item in results
-        if item.target.status in {"hitl_pending", "hitl_expired"}
+        if item.agent_harness.status in {"hitl_pending", "hitl_expired"}
     )
     cancelled = sum(
-        1 for item in results if item.target.status == "hitl_cancelled"
+        1 for item in results if item.agent_harness.status == "hitl_cancelled"
     )
     passed = sum(1 for item in results if item.passed)
 
     latencies = [
-        item.target.latency_ms for item in results if item.target.status != "skipped"
+        item.agent_harness.latency_ms for item in results if item.agent_harness.status != "skipped"
     ]
-    total_tokens = sum(item.target.total_tokens for item in results)
-    total_cost = sum(item.target.cost_usd for item in results)
+    total_tokens = sum(item.agent_harness.total_tokens for item in results)
+    total_cost = sum(item.agent_harness.cost_usd for item in results)
 
     by_metric: dict[str, list] = {}
     for item in results:
@@ -82,14 +82,14 @@ def build_summary(
 
     metric_summaries: list[MetricSummary] = []
     for name in ordered_names:
-        meta = known.get(name) or MetricMeta(metric=name, evaluator="unknown")
+        meta = known.get(name) or MetricMeta(metric=name, grader="unknown")
         values = by_metric.get(name, [])
         count = len(values)
         passed_count = sum(1 for metric in values if metric.passed)
         metric_summaries.append(
             MetricSummary(
                 metric=name,
-                evaluator=meta.evaluator,
+                grader=meta.grader,
                 required=meta.required,
                 weight=meta.weight,
                 count=count,
@@ -113,7 +113,7 @@ def build_summary(
         if weighted
         else 0.0
     )
-    # Pending HITL samples have no verdict yet; keep them out of the pass-rate
+    # Pending HITL trials have no verdict yet; keep them out of the pass-rate
     # denominator so an unfinished approval does not look like a failure.
     evaluated = total - pending
     pass_rate = passed / evaluated if evaluated else 0.0
@@ -147,7 +147,7 @@ def build_summary(
 def _build_alerts(
     metrics: list[MetricSummary], overall_pass_rate: float, thresholds: dict[str, float]
 ) -> list[Alert]:
-    # No metrics were evaluated (e.g. every sample is HITL-pending): a 0%
+    # No metrics were evaluated (e.g. every trial is HITL-pending): a 0%
     # value here is "not decided yet", not an alert.
     if not any(metric.count for metric in metrics):
         return []

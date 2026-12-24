@@ -80,7 +80,7 @@ def test_duplicate_ids(tmp_path: Path) -> None:
     path = write_jsonl(
         tmp_path / "dup.jsonl", [{"id": "a", "input": "1"}, {"id": "a", "input": "2"}]
     )
-    with pytest.raises(DatasetError, match="duplicate sample ids"):
+    with pytest.raises(DatasetError, match="duplicate task ids"):
         load_dataset(DatasetConfig(path=str(path)))
 
 
@@ -116,7 +116,7 @@ def test_unknown_extension_requires_format(tmp_path: Path) -> None:
 def test_empty_dataset_rejected(tmp_path: Path) -> None:
     path = tmp_path / "empty.jsonl"
     path.write_text("\n\n", encoding="utf-8")
-    with pytest.raises(DatasetError, match="contains no samples"):
+    with pytest.raises(DatasetError, match="contains no tasks"):
         load_dataset(DatasetConfig(path=str(path)))
 
 

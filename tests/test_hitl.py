@@ -12,28 +12,28 @@ from pathlib import Path
 from com.ai.eval.application import EvalPlatform
 from com.ai.eval.config import (
     DatasetConfig,
-    EvaluatorConfig,
+    GraderConfig,
     HitlConfig,
     OtelConfig,
     OtelCorrelationConfig,
     OtelReceiverConfig,
-    TargetConfig,
-    TaskConfig,
+    AgentHarnessConfig,
+    EvaluationSuiteConfig,
 )
 from com.ai.eval.domain import (
-    EvalSample,
+    Task,
     HitlInfo,
-    RunRecord,
-    SampleResult,
-    TargetResult,
-    TargetTrace,
+    EvaluationRun,
+    TrialResult,
+    AgentRunResult,
+    Transcript,
 )
-from com.ai.eval.evaluators.rules import ContainsEvaluator
+from com.ai.eval.graders.rules import ContainsGrader
 from com.ai.eval.execution import evaluate_metrics
 from com.ai.eval.hitl import aggregate_hitl_state, build_hitl_chain
 from com.ai.eval.reporting import build_summary, derive_run_status
 from com.ai.eval.storage import PostgresStore
-from com.ai.eval.targets.registry import build_target
+from com.ai.eval.agent_harness.registry import build_agent_harness
 
 
 def _unique(prefix: str) -> str:
@@ -185,7 +185,7 @@ def _collector_config(
     settle_s: float = 0.0,
     expire_after_s: float = 86400.0,
     agent_command: list[str] | None = None,
-) -> TargetConfig:
+) -> AgentHarnessConfig:
     otel = OtelConfig(
         service_name="act-agent",
         mode="collector",
@@ -200,7 +200,7 @@ def _collector_config(
         wait_timeout_s=2.0,
         poll_interval_s=0.02,
     )
-    return TargetConfig.model_validate(
+    return AgentHarnessConfig.model_validate(
         {"type": "otel", "name": "act-agent", "otel": otel}
     )
 
@@ -224,10 +224,10 @@ async def test_hitl_preview_returns_pending_not_error(
     run_id = _unique("run")
     try:
         _save_hitl_preview(store, trace_id, sample_id)
-        target = build_target(_collector_config(), store=store)
+        target = build_agent_harness(_collector_config(), store=store)
         target.run_id = run_id
         try:
-            result = await target.run(EvalSample(id=sample_id, input="删除活动"))
+            result = await target.run(Task(id=sample_id, input="删除活动"))
         finally:
             target.close()
 
@@ -253,13 +253,13 @@ async def test_hitl_driver_approved_waits_for_resume(
     sample_id = _unique("s")
     run_id = _unique("run")
     try:
-        target = build_target(
+        target = build_agent_harness(
             _collector_config(agent_command=_fake_driver(tmp_path, "approved")),
             store=store,
         )
         target.run_id = run_id
         task = asyncio.create_task(
-            target.run(EvalSample(id=sample_id, input="删除活动"))
+            target.run(Task(id=sample_id, input="删除活动"))
         )
         await asyncio.sleep(0.05)
         _save_hitl_preview(store, preview_id, sample_id)
@@ -297,13 +297,13 @@ async def test_hitl_cancelled_resume_is_evaluated(
     sample_id = _unique("s")
     run_id = _unique("run")
     try:
-        target = build_target(
+        target = build_agent_harness(
             _collector_config(agent_command=_fake_driver(tmp_path, "cancelled")),
             store=store,
         )
         target.run_id = run_id
         task = asyncio.create_task(
-            target.run(EvalSample(id=sample_id, input="删除活动"))
+            target.run(Task(id=sample_id, input="删除活动"))
         )
         await asyncio.sleep(0.05)
         _save_hitl_preview(store, preview_id, sample_id)
@@ -337,23 +337,23 @@ async def test_reconcile_attaches_late_resume_trace(
     sample_id = _unique("s")
     preview_id = _trace_id()
     resume_id = _trace_id()
-    config = TaskConfig(
+    config = EvaluationSuiteConfig(
         name="hitl-reconcile",
         dataset=DatasetConfig(path="/tmp/hitl.jsonl"),
-        target=_collector_config(),
-        evaluators=[
-            EvaluatorConfig(
+        agent_harness=_collector_config(),
+        graders=[
+            GraderConfig(
                 type="contains", name="answer", params={"mode": "all"}
             )
         ],
     )
-    sample = EvalSample(id=sample_id, input="删除活动", expected=["已删除"])
-    pending = SampleResult(
-        sample=sample,
-        target=TargetResult(
+    sample = Task(id=sample_id, input="删除活动", expected=["已删除"])
+    pending = TrialResult(
+        task=sample,
+        agent_harness=AgentRunResult(
             sample_id=sample_id,
             status="hitl_pending",
-            trace=TargetTrace(trace_id=preview_id),
+            trace=Transcript(trace_id=preview_id),
             hitl=HitlInfo(
                 state="awaiting_confirmation",
                 preview_trace_id=preview_id,
@@ -366,7 +366,7 @@ async def test_reconcile_attaches_late_resume_trace(
         metrics=[],
         passed=False,
     )
-    run = RunRecord(
+    run = EvaluationRun(
         id=run_id,
         task_name=config.name,
         target_name="act-agent",
@@ -398,13 +398,13 @@ async def test_reconcile_attaches_late_resume_trace(
 
         assert outcome["reconciled"] == 1
         assert outcome["pending"] == 0
-        restored = store.get_sample_results(run_id)[0]
-        assert restored.target.status == "success"
-        assert restored.target.hitl is not None
-        assert restored.target.hitl.state == "approved"
-        assert restored.target.hitl.preview_trace_id == preview_id
-        assert restored.target.hitl.final_trace_id == resume_id
-        assert len(restored.target.hitl_chain) == 1
+        restored = store.get_trial_results(run_id)[0]
+        assert restored.agent_harness.status == "success"
+        assert restored.agent_harness.hitl is not None
+        assert restored.agent_harness.hitl.state == "approved"
+        assert restored.agent_harness.hitl.preview_trace_id == preview_id
+        assert restored.agent_harness.hitl.final_trace_id == resume_id
+        assert len(restored.agent_harness.hitl_chain) == 1
         hitl_rows = store._conn.execute(
             "SELECT seq, state, preview_trace_id, final_trace_id "
             "FROM sample_hitl WHERE run_id = %s AND sample_id = %s "
@@ -587,16 +587,16 @@ async def test_reconcile_backfills_preview_for_approved(
     sample_id = _unique("s")
     preview_id = _trace_id()
     resume_id = _trace_id()
-    config = TaskConfig(
+    config = EvaluationSuiteConfig(
         name="hitl-backfill",
         dataset=DatasetConfig(path="/tmp/hitl.jsonl"),
-        target=_collector_config(),
-        evaluators=[EvaluatorConfig(type="contains", name="answer")],
+        agent_harness=_collector_config(),
+        graders=[GraderConfig(type="contains", name="answer")],
     )
-    sample = EvalSample(id=sample_id, input="删除活动", expected=["已删除"])
-    approved = SampleResult(
-        sample=sample,
-        target=TargetResult(
+    sample = Task(id=sample_id, input="删除活动", expected=["已删除"])
+    approved = TrialResult(
+        task=sample,
+        agent_harness=AgentRunResult(
             sample_id=sample_id,
             status="success",
             output="已删除活动 7",
@@ -609,7 +609,7 @@ async def test_reconcile_backfills_preview_for_approved(
         metrics=[],
         passed=True,
     )
-    run = RunRecord(
+    run = EvaluationRun(
         id=run_id,
         task_name=config.name,
         target_name="act-agent",
@@ -631,12 +631,12 @@ async def test_reconcile_backfills_preview_for_approved(
         platform = EvalPlatform(store=store)
         outcome = await platform.reconcile_run(run_id, write_reports=False)
         assert outcome["reconciled"] == 0
-        restored = store.get_sample_results(run_id)[0]
-        assert restored.target.hitl is not None
-        assert restored.target.hitl.state == "approved"
-        assert restored.target.hitl.preview_trace_id == preview_id
-        assert restored.target.hitl.final_trace_id == resume_id
-        assert len(restored.target.hitl_chain) == 1
+        restored = store.get_trial_results(run_id)[0]
+        assert restored.agent_harness.hitl is not None
+        assert restored.agent_harness.hitl.state == "approved"
+        assert restored.agent_harness.hitl.preview_trace_id == preview_id
+        assert restored.agent_harness.hitl.final_trace_id == resume_id
+        assert len(restored.agent_harness.hitl_chain) == 1
     finally:
         store.delete_run(run_id)
         _delete_traces(store, preview_id, resume_id)
@@ -646,19 +646,19 @@ async def test_reconcile_expires_stale_pending(store: PostgresStore) -> None:
     run_id = _unique("run")
     sample_id = _unique("s")
     preview_id = _trace_id()
-    config = TaskConfig(
+    config = EvaluationSuiteConfig(
         name="hitl-expire",
         dataset=DatasetConfig(path="/tmp/hitl.jsonl"),
-        target=_collector_config(expire_after_s=1.0),
-        evaluators=[EvaluatorConfig(type="contains", name="answer")],
+        agent_harness=_collector_config(expire_after_s=1.0),
+        graders=[GraderConfig(type="contains", name="answer")],
     )
-    sample = EvalSample(id=sample_id, input="删除活动", expected=["取消"])
-    pending = SampleResult(
-        sample=sample,
-        target=TargetResult(
+    sample = Task(id=sample_id, input="删除活动", expected=["取消"])
+    pending = TrialResult(
+        task=sample,
+        agent_harness=AgentRunResult(
             sample_id=sample_id,
             status="hitl_pending",
-            trace=TargetTrace(trace_id=preview_id),
+            trace=Transcript(trace_id=preview_id),
             hitl=HitlInfo(
                 state="awaiting_confirmation",
                 preview_trace_id=preview_id,
@@ -667,7 +667,7 @@ async def test_reconcile_expires_stale_pending(store: PostgresStore) -> None:
         ),
         passed=False,
     )
-    run = RunRecord(
+    run = EvaluationRun(
         id=run_id,
         task_name=config.name,
         target_name="act-agent",
@@ -681,34 +681,34 @@ async def test_reconcile_expires_stale_pending(store: PostgresStore) -> None:
         outcome = await platform.reconcile_run(run_id, write_reports=False)
         assert outcome["expired"] == 1
         assert outcome["pending"] == 0
-        restored = store.get_sample_results(run_id)[0]
-        assert restored.target.status == "hitl_expired"
-        assert restored.target.hitl is not None
-        assert restored.target.hitl.state == "expired"
+        restored = store.get_trial_results(run_id)[0]
+        assert restored.agent_harness.status == "hitl_expired"
+        assert restored.agent_harness.hitl is not None
+        assert restored.agent_harness.hitl.state == "expired"
     finally:
         store.delete_run(run_id)
 
 
 async def test_cancelled_result_is_evaluated_by_expectation() -> None:
-    sample = EvalSample(id="s-cancel", input="删除活动", expected=["取消"])
-    result = TargetResult(
+    sample = Task(id="s-cancel", input="删除活动", expected=["取消"])
+    result = AgentRunResult(
         sample_id=sample.id,
         status="hitl_cancelled",
         output="用户未确认，本次写操作已取消",
         hitl=HitlInfo(state="cancelled"),
     )
-    evaluator = ContainsEvaluator(
-        EvaluatorConfig(type="contains", name="answer", params={"mode": "all"})
+    evaluator = ContainsGrader(
+        GraderConfig(type="contains", name="answer", params={"mode": "all"})
     )
     metrics = await evaluate_metrics(sample, result, [evaluator])
     assert metrics[0].passed is True
     assert metrics[0].score == 1.0
 
 
-def _result(sample_id: str, *, status: str, passed: bool) -> SampleResult:
-    return SampleResult(
-        sample=EvalSample(id=sample_id, input="q"),
-        target=TargetResult(sample_id=sample_id, status=status),  # type: ignore[arg-type]
+def _result(sample_id: str, *, status: str, passed: bool) -> TrialResult:
+    return TrialResult(
+        task=Task(id=sample_id, input="q"),
+        agent_harness=AgentRunResult(sample_id=sample_id, status=status),  # type: ignore[arg-type]
         metrics=[],
         passed=passed,
     )

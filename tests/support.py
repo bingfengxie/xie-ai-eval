@@ -1,4 +1,4 @@
-"""Shared test helpers: fake targets and config builders."""
+"""Shared test helpers: fake AgentHarnesses and config builders."""
 
 from __future__ import annotations
 
@@ -11,23 +11,23 @@ from pydantic import Field
 
 from com.ai.eval.config import (
     DatasetConfig,
-    EvaluatorConfig,
-    TargetConfig,
-    TaskConfig,
+    GraderConfig,
+    AgentHarnessConfig,
+    EvaluationSuiteConfig,
 )
 from com.ai.eval.domain import (
-    EvalSample,
-    TargetResult,
-    TargetTrace,
+    Task,
+    AgentRunResult,
+    Transcript,
 )
-from com.ai.eval.evaluators.base import EvalContext
-from com.ai.eval.targets.base import BaseTarget
+from com.ai.eval.graders.base import EvalContext
+from com.ai.eval.agent_harness.base import AgentHarness
 
 
-class FixedTarget(BaseTarget):
+class FixedAgentHarness(AgentHarness):
     """Target that returns a deterministic result and tracks concurrency.
 
-    We accept ``TargetConfig`` via the parent ``__init__`` and additionally
+    We accept ``AgentHarnessConfig`` via the parent ``__init__`` and additionally
     read deterministic behaviours from ``options`` (so tests remain
     configuration-driven instead of subclassing).
     """
@@ -45,7 +45,7 @@ class FixedTarget(BaseTarget):
         tracker: dict[str, Any] | None = None,
         error: str | None = None,
     ) -> None:
-        self.config = TargetConfig(type="otel", name="fixed-target", otel=None)
+        self.config = AgentHarnessConfig(type="otel", name="fixed-target", otel=None)
         self.name = "fixed-target"
         self.output = output
         self.tokens = tokens
@@ -55,46 +55,46 @@ class FixedTarget(BaseTarget):
         self.tracker = tracker if tracker is not None else {}
         self.error = error
 
-    async def run(self, sample: EvalSample) -> TargetResult:
+    async def run(self, task: Task) -> AgentRunResult:
         self.tracker["active"] = self.tracker.get("active", 0) + 1
         self.tracker["max_active"] = max(
             self.tracker.get("max_active", 0), self.tracker["active"]
         )
-        self.tracker.setdefault("started", []).append(sample.id)
+        self.tracker.setdefault("started", []).append(task.id)
         try:
             if self.delay:
                 await asyncio.sleep(self.delay)
-            return TargetResult(
-                sample_id=sample.id,
+            return AgentRunResult(
+                sample_id=task.id,
                 output=self.output,
                 status=self.status,  # type: ignore[arg-type]
                 error=self.error,
                 total_tokens=self.tokens,
                 cost_usd=self.cost,
-                trace=TargetTrace(final_answer=self.output),
+                trace=Transcript(final_answer=self.output),
             )
         finally:
             self.tracker["active"] -= 1
 
 
-class FlakyTarget(FixedTarget):
+class FlakyAgentHarness(FixedAgentHarness):
     def __init__(self, fail_times: int = 1, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.fail_times = fail_times
         self.calls = 0
 
-    async def run(self, sample: EvalSample) -> TargetResult:
+    async def run(self, task: Task) -> AgentRunResult:
         self.calls += 1
         if self.calls <= self.fail_times:
-            return TargetResult(
-                sample_id=sample.id,
+            return AgentRunResult(
+                sample_id=task.id,
                 status="error",
                 error="transient failure",
                 total_tokens=self.tokens,
                 cost_usd=self.cost,
-                trace=TargetTrace(),
+                trace=Transcript(),
             )
-        return await super().run(sample)
+        return await super().run(task)
 
 
 def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> Path:
@@ -106,45 +106,48 @@ def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> Path:
     return path
 
 
-def make_task_config(
+def make_suite_config(
     dataset_path: str | Path,
     *,
-    target: TargetConfig | None = None,
-    evaluators: list[EvaluatorConfig] | None = None,
+    agent_harness: AgentHarnessConfig | None = None,
+    graders: list[GraderConfig] | None = None,
     **overrides: Any,
-) -> TaskConfig:
+) -> EvaluationSuiteConfig:
     payload: dict[str, Any] = {
         "name": "unit-task",
         "dataset": DatasetConfig(path=str(dataset_path)),
-        "target": target or TargetConfig(type="otel", name="unit"),
-        "evaluators": evaluators or [EvaluatorConfig(type="contains")],
+        "target": target or AgentHarnessConfig(type="otel", name="unit"),
+        "graders": graders or [GraderConfig(type="contains")],
     }
     payload.update(overrides)
-    return TaskConfig.model_validate(payload)
+    return EvaluationSuiteConfig.model_validate(payload)
 
 
 def make_context(
     *,
     output: str = "",
     expected: Any = None,
-    config: EvaluatorConfig | None = None,
+    config: GraderConfig | None = None,
     metadata: dict[str, Any] | None = None,
-    trace: TargetTrace | None = None,
+    trace: Transcript | None = None,
     status: str = "success",
     error: str | None = None,
 ) -> EvalContext:
-    cfg = config or EvaluatorConfig(type="contains")
-    sample = EvalSample(
+    cfg = config or GraderConfig(type="contains")
+    task = Task(
         id="s1",
         input="question",
         expected=expected,
         metadata=metadata or {},
     )
-    result = TargetResult(
+    result = AgentRunResult(
         sample_id="s1",
         output=output,
-        trace=trace or TargetTrace(final_answer=output),
+        trace=trace or Transcript(final_answer=output),
         status=status,  # type: ignore[arg-type]
         error=error,
     )
-    return EvalContext(sample=sample, result=result, config=cfg)
+    return EvalContext(task=task, result=result, config=cfg)
+
+# Temporary compatibility alias.
+make_task_config = make_suite_config

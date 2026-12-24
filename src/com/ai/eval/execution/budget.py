@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 
 from ..config import BudgetConfig
-from ..domain import TargetResult
+from ..domain import AgentRunResult
 
 
 class BudgetTracker:
@@ -40,6 +40,6 @@ class BudgetTracker:
             )
         return None
 
-    def record(self, result: TargetResult) -> None:
+    def record(self, result: AgentRunResult) -> None:
         self.tokens_used += result.total_tokens
         self.cost_used += result.cost_usd

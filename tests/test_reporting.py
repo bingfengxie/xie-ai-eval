@@ -7,13 +7,13 @@ import json
 import pytest
 
 from com.ai.eval.domain import (
-    EvalSample,
-    MetricResult,
-    RunRecord,
-    SampleResult,
-    TargetResult,
-    TargetTrace,
-    TraceStep,
+    Task,
+    GraderResult,
+    EvaluationRun,
+    TrialResult,
+    AgentRunResult,
+    Transcript,
+    TranscriptStep,
 )
 from com.ai.eval.reporting import (
     MetricMeta,
@@ -25,7 +25,7 @@ from com.ai.eval.reporting import (
     render_html,
     render_markdown,
     render_metrics_csv,
-    render_samples_csv,
+    render_trials_csv,
 )
 
 
@@ -37,20 +37,20 @@ def _result(
     score: float | None = None,
     status: str = "success",
     metric: str = "answer",
-) -> SampleResult:
-    metric_result = MetricResult(
-        evaluator="contains",
+) -> TrialResult:
+    metric_result = GraderResult(
+        grader="contains",
         metric=metric,
         score=(1.0 if passed else 0.0) if score is None else score,
         passed=passed,
         reason="pass" if passed else "missing expected fragment",
         details={"k": "v"},
     )
-    return SampleResult(
-        sample=EvalSample(
+    return TrialResult(
+        task=Task(
             id=sample_id, input=f"input-{sample_id}", expected="expected"
         ),
-        target=TargetResult(
+        agent_harness=AgentRunResult(
             sample_id=sample_id,
             output=output
             if output is not None
@@ -60,7 +60,7 @@ def _result(
             latency_ms=5.0,
             total_tokens=3,
             cost_usd=0.001,
-            trace=TargetTrace(final_answer="expected" if passed else "wrong"),
+            trace=Transcript(final_answer="expected" if passed else "wrong"),
             attempts=1,
         ),
         metrics=[metric_result] if status == "success" else [],
@@ -68,15 +68,15 @@ def _result(
     )
 
 
-def _run(run_id: str, results: list[SampleResult]) -> RunRecord:
+def _run(run_id: str, results: list[TrialResult]) -> EvaluationRun:
     summary = build_summary(
         results,
-        [MetricMeta(metric="answer", evaluator="contains")],
+        [MetricMeta(metric="answer", grader="contains")],
         thresholds={"answer": 1.0},
         started_at=100.0,
         finished_at=101.0,
     )
-    return RunRecord(
+    return EvaluationRun(
         id=run_id,
         task_name="report-task",
         target_name="target-x",
@@ -103,8 +103,8 @@ def test_render_markdown_includes_metrics_failures_and_alerts() -> None:
 
 def test_render_markdown_renders_trace_steps() -> None:
     result = _result("s1", False)
-    result.target.trace.steps.append(
-        TraceStep(
+    result.agent_harness.trace.steps.append(
+        TranscriptStep(
             step_id="tool-1",
             kind="TOOL",
             name="create_big_activity_with_products",
@@ -128,14 +128,14 @@ def test_render_html_escapes_model_output() -> None:
 
 
 def test_render_html_without_summary() -> None:
-    run = RunRecord(id="r", task_name="t", target_name="x")
+    run = EvaluationRun(id="r", task_name="t", target_name="x")
     html = render_html(run, [])
     assert "No summary" in html
 
 
 def test_csv_exports() -> None:
     results = [_result("s1", True), _result("s2", False)]
-    samples_csv = render_samples_csv(results)
+    samples_csv = render_trials_csv(results)
     rows = list(csv.DictReader(io.StringIO(samples_csv)))
     assert len(rows) == 2
     assert rows[0]["sample_id"] == "s1"
@@ -194,13 +194,13 @@ def test_compare_runs_classifies_changes() -> None:
     assert comparison["summary"]["verdict"] == "neutral"
 
     markdown = render_comparison_markdown(comparison)
-    assert "Regressed samples" in markdown
-    assert "Improved samples" in markdown
+    assert "Regressed trials" in markdown
+    assert "Improved trials" in markdown
     assert "s1" in markdown
 
     html_report = render_comparison_html(comparison)
     assert "A/B Comparison" in html_report
-    assert "Regressed samples" in html_report
+    assert "Regressed trials" in html_report
     assert "&lt;script&gt;alert(2)&lt;/script&gt;" in html_report
     assert "<script>alert(2)</script>" not in html_report
 
@@ -229,4 +229,4 @@ def test_markdown_handles_no_failures() -> None:
     results = [_result("s1", True)]
     run = _run("run-1", results)
     markdown = render_markdown(run, results)
-    assert "All samples passed." in markdown
+    assert "All trials passed." in markdown

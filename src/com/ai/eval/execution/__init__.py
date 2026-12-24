@@ -7,6 +7,7 @@ from .scheduler import (
     PriorityScheduler,
     ScheduledJob,
     run_concurrently,
+    split_tasks,
     split_samples,
 )
 
@@ -19,5 +20,6 @@ __all__ = [
     "ProgressCallback",
     "ScheduledJob",
     "run_concurrently",
+    "split_tasks",
     "split_samples",
 ]

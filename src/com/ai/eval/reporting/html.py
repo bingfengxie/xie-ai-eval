@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..domain import RunRecord, SampleResult
+from ..domain import EvaluationRun, TrialResult
 from .formatting import (
     delta_text,
     fmt_time,
@@ -45,7 +45,7 @@ code { background: #eef2f7; padding: 1px 5px; border-radius: 4px; font-size: 12p
 """
 
 
-def render_html(run: RunRecord, results: list[SampleResult]) -> str:
+def render_html(run: EvaluationRun, results: list[TrialResult]) -> str:
     summary = run.summary
     if summary is None:
         return (
@@ -54,7 +54,7 @@ def render_html(run: RunRecord, results: list[SampleResult]) -> str:
         )
 
     cards = [
-        ("Samples", str(summary.total)),
+        ("Trials", str(summary.total)),
         ("Pass rate", pct(summary.pass_rate)),
         ("Weighted score", score(summary.overall_score)),
         ("Failed / skipped", f"{summary.failed} / {summary.skipped}"),
@@ -80,7 +80,7 @@ def render_html(run: RunRecord, results: list[SampleResult]) -> str:
     metric_rows = "".join(
         "<tr>"
         f"<td>{html_escape(metric.metric)}</td>"
-        f"<td>{html_escape(metric.evaluator)}</td>"
+        f"<td>{html_escape(metric.grader)}</td>"
         f"<td>{'yes' if metric.required else 'no'}</td>"
         f"<td>{metric.count}</td>"
         f"<td>{metric.passed}</td>"
@@ -91,16 +91,16 @@ def render_html(run: RunRecord, results: list[SampleResult]) -> str:
     )
 
     hitl_html = ""
-    hitl_samples = [
-        sample
-        for sample in results
-        if sample.target.hitl is not None or sample.target.hitl_chain
+    hitl_trials = [
+        trial
+        for trial in results
+        if trial.agent_harness.hitl is not None or trial.agent_harness.hitl_chain
     ]
-    if hitl_samples:
+    if hitl_trials:
         rows = []
-        for sample in hitl_samples:
-            chain = sample.target.hitl_chain or (
-                [sample.target.hitl] if sample.target.hitl else []
+        for trial in hitl_trials:
+            chain = trial.agent_harness.hitl_chain or (
+                [trial.agent_harness.hitl] if trial.agent_harness.hitl else []
             )
             for hitl in chain:
                 tools = ", ".join(
@@ -110,8 +110,8 @@ def render_html(run: RunRecord, results: list[SampleResult]) -> str:
                 )
                 rows.append(
                     "<tr>"
-                    f"<td><code>{html_escape(sample.sample.id)}</code></td>"
-                    f"<td>{html_escape(sample.target.status)}</td>"
+                    f"<td><code>{html_escape(trial.task.id)}</code></td>"
+                    f"<td>{html_escape(trial.agent_harness.status)}</td>"
                     f"<td>{hitl.seq}</td>"
                     f"<td>{html_escape(hitl.state)}</td>"
                     f"<td>{html_escape(tools or '-')}</td>"
@@ -122,8 +122,8 @@ def render_html(run: RunRecord, results: list[SampleResult]) -> str:
                     "</tr>"
                 )
         hitl_html = (
-            f"<h2>HITL interactions ({len(hitl_samples)} sample(s))</h2>"
-            "<table><thead><tr><th>Sample</th><th>Status</th><th>Seq</th>"
+            f"<h2>HITL interactions ({len(hitl_trials)} trial(s))</h2>"
+            "<table><thead><tr><th>Trial</th><th>Status</th><th>Seq</th>"
             "<th>HITL state</th><th>Tools</th><th>Previous trace</th>"
             "<th>Preview trace</th><th>Final trace</th><th>Reason</th>"
             "</tr></thead><tbody>"
@@ -132,22 +132,22 @@ def render_html(run: RunRecord, results: list[SampleResult]) -> str:
         )
 
     failure_html = []
-    for sample in results:
-        if sample.passed or sample.target.status in {"hitl_pending", "hitl_expired"}:
+    for trial in results:
+        if trial.passed or trial.agent_harness.status in {"hitl_pending", "hitl_expired"}:
             continue
         failed_metrics = [
-            metric.metric for metric in sample.metrics if not metric.passed
+            metric.metric for metric in trial.metrics if not metric.passed
         ]
-        trace = "\n".join(trace_lines(sample, limit=30))
+        trace = "\n".join(trace_lines(trial, limit=30))
         failure_html.append(
             "<details>"
-            f"<summary>{html_escape(sample.sample.id)} - {html_escape(sample.target.status)}</summary>"
-            f"<p><strong>Input:</strong><br>{html_escape(truncate_text(sample.sample.input, 1500))}</p>"
-            f"<p><strong>Expected:</strong><br><code>{html_escape(truncate_text(sample.sample.expected, 1500))}</code></p>"
-            f"<p><strong>Output:</strong><br>{html_escape(truncate_text(sample.target.output, 2000))}</p>"
+            f"<summary>{html_escape(trial.task.id)} - {html_escape(trial.agent_harness.status)}</summary>"
+            f"<p><strong>Input:</strong><br>{html_escape(truncate_text(trial.task.input, 1500))}</p>"
+            f"<p><strong>Expected:</strong><br><code>{html_escape(truncate_text(trial.task.expected, 1500))}</code></p>"
+            f"<p><strong>Output:</strong><br>{html_escape(truncate_text(trial.agent_harness.output, 2000))}</p>"
             + (
-                f"<p><strong>Error:</strong> <code>{html_escape(truncate_text(sample.target.error, 1000))}</code></p>"
-                if sample.target.error
+                f"<p><strong>Error:</strong> <code>{html_escape(truncate_text(trial.agent_harness.error, 1000))}</code></p>"
+                if trial.agent_harness.error
                 else ""
             )
             + (
@@ -162,7 +162,7 @@ def render_html(run: RunRecord, results: list[SampleResult]) -> str:
         1
         for item in results
         if not item.passed
-        and item.target.status not in {"hitl_pending", "hitl_expired"}
+        and item.agent_harness.status not in {"hitl_pending", "hitl_expired"}
     )
 
     return f"""<!doctype html>
@@ -170,18 +170,18 @@ def render_html(run: RunRecord, results: list[SampleResult]) -> str:
 <title>AI Evaluation Report - {html_escape(run.task_name)}</title><style>{_HTML_STYLE}</style></head>
 <body><div class="container">
 <h1>AI Evaluation Report: {html_escape(run.task_name)}</h1>
-<div class="sub">Run <code>{html_escape(run.id)}</code> · target <strong>{html_escape(run.target_name)}</strong>
+<div class="sub">Run <code>{html_escape(run.id)}</code> · agent harness <strong>{html_escape(run.target_name)}</strong>
  · status <strong>{html_escape(run.status)}</strong> · started {html_escape(fmt_time(summary.started_at))}
  · duration {summary.duration_s:.2f}s</div>
 <div class="cards">{card_html}</div>
 {alert_html}
 <h2>Metrics</h2>
-<table><thead><tr><th>Metric</th><th>Evaluator</th><th>Required</th><th>Samples</th>
+<table><thead><tr><th>Metric</th><th>Grader</th><th>Required</th><th>Trials</th>
 <th>Passed</th><th>Pass rate</th><th>Mean score</th></tr></thead>
 <tbody>{metric_rows}</tbody></table>
 {hitl_html}
-<h2>Failed samples ({failure_count})</h2>
-{"".join(failure_html) or '<p class="muted">All samples passed.</p>'}
+<h2>Failed trials ({failure_count})</h2>
+{"".join(failure_html) or '<p class="muted">All trials passed.</p>'}
 <p class="muted">Generated by xie-ai-eval. Full traces and metrics are stored in PostgreSQL
  and exported alongside this report.</p>
 </div></body></html>"""
@@ -263,9 +263,9 @@ def render_comparison_html(comparison: dict[str, Any]) -> str:
 <table><thead><tr><th>Metric</th><th>Baseline pass</th><th>Candidate pass</th><th>Pass delta</th>
 <th>Baseline score</th><th>Candidate score</th><th>Score delta</th></tr></thead>
 <tbody>{metric_rows}</tbody></table>
-{section("Regressed samples", comparison["regressed"], opened=True)}
-{section("Improved samples", comparison["improved"], opened=True)}
-{section("Added samples", comparison["added"])}
-{section("Removed samples", comparison["removed"])}
+{section("Regressed trials", comparison["regressed"], opened=True)}
+{section("Improved trials", comparison["improved"], opened=True)}
+{section("Added trials", comparison["added"])}
+{section("Removed trials", comparison["removed"])}
 <p class="muted">Generated by xie-ai-eval. See comparison.json for the full machine-readable diff.</p>
 </div></body></html>"""

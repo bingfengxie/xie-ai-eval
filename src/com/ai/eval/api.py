@@ -5,10 +5,13 @@ from .config import (
     AgentHarnessConfig,
     EvaluationSuiteConfig,
     GraderConfig,
+    TargetConfig,
     TaskConfig,
+    load_suite_config,
     load_task_config,
 )
 from .domain import (
+    AgentRunResult,
     EvalSample,
     EvaluationRun,
     GraderResult,
@@ -23,6 +26,7 @@ from .domain import (
 
 __all__ = [
     "AgentHarnessConfig",
+    "AgentRunResult",
     "EvalPlatform",
     "EvalSample",
     "EvaluationRun",
@@ -33,10 +37,12 @@ __all__ = [
     "RunOutcome",
     "RunRecord",
     "SampleResult",
+    "TargetConfig",
     "TargetResult",
     "Task",
     "TaskConfig",
     "Transcript",
     "TrialResult",
+    "load_suite_config",
     "load_task_config",
 ]

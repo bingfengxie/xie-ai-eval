@@ -9,7 +9,7 @@ from typing import Any
 import yaml
 
 from ..config import DatasetConfig
-from ..domain import EvalSample
+from ..domain import Task
 from ..errors import DatasetError
 
 _SUFFIX_FORMATS = {
@@ -68,7 +68,7 @@ def _read_rows(path: Path, fmt: str, encoding: str) -> list[Any]:
     return data
 
 
-def _to_sample(row: Any, index: int, cfg: DatasetConfig, path: Path) -> EvalSample:
+def _to_task(row: Any, index: int, cfg: DatasetConfig, path: Path) -> Task:
     if not isinstance(row, dict):
         raise DatasetError(f"{path}: row {index + 1} is not an object")
 
@@ -91,7 +91,7 @@ def _to_sample(row: Any, index: int, cfg: DatasetConfig, path: Path) -> EvalSamp
             f"got {type(metadata).__name__}"
         )
 
-    return EvalSample(
+    return Task(
         id=str(sample_id),
         input=str(input_value),
         expected=row.get(cfg.expected_field),
@@ -100,8 +100,8 @@ def _to_sample(row: Any, index: int, cfg: DatasetConfig, path: Path) -> EvalSamp
     )
 
 
-def load_dataset(config: DatasetConfig) -> list[EvalSample]:
-    """Load and validate every sample of a dataset."""
+def load_dataset(config: DatasetConfig) -> list[Task]:
+    """Load and validate every task of a dataset."""
 
     path = Path(config.path).expanduser()
     if not path.exists():
@@ -112,18 +112,18 @@ def load_dataset(config: DatasetConfig) -> list[EvalSample]:
     if config.limit is not None:
         rows = rows[: config.limit]
     if not rows:
-        raise DatasetError(f"dataset {path} contains no samples")
+        raise DatasetError(f"dataset {path} contains no tasks")
 
-    samples = [_to_sample(row, index, config, path) for index, row in enumerate(rows)]
+    tasks = [_to_task(row, index, config, path) for index, row in enumerate(rows)]
 
     seen: set[str] = set()
     duplicates: list[str] = []
-    for sample in samples:
-        if sample.id in seen:
-            duplicates.append(sample.id)
-        seen.add(sample.id)
+    for task in tasks:
+        if task.id in seen:
+            duplicates.append(task.id)
+        seen.add(task.id)
     if duplicates:
         shown = ", ".join(sorted(set(duplicates))[:5])
-        raise DatasetError(f"duplicate sample ids in {path}: {shown}")
+        raise DatasetError(f"duplicate task ids in {path}: {shown}")
 
-    return samples
+    return tasks

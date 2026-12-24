@@ -1,40 +1,5 @@
-"""Contract implemented by every Agent access pattern."""
+"""Compatibility shim: use ``com.ai.eval.agent_harness.base``."""
 
-from __future__ import annotations
+from com.ai.eval.agent_harness.base import AgentHarness, BaseTarget
 
-from abc import ABC, abstractmethod
-from typing import Any
-
-from ..config import AgentHarnessConfig
-from ..domain import TargetResult, Task
-
-
-class AgentHarness(ABC):
-    """Interface for any way to run an external Agent and collect its trace.
-
-    Concrete subclass:
-      * :class:`OtelTarget`  — receive OpenTelemetry spans from the Agent process
-      * :class:`HttpTarget`  — call the Agent over HTTP and parse the response
-    """
-
-    kind = "base"
-
-    def __init__(self, config: AgentHarnessConfig) -> None:
-        self.config = config
-        self.name = config.name or config.type
-
-    def attach_store(self, store: Any) -> None:
-        """Optionally receive the platform store (collector targets use it)."""
-
-    @abstractmethod
-    async def run(self, task: Task) -> TargetResult:
-        """Run one Task and return output + full transcript.
-
-        Implementations should prefer returning a ``TargetResult`` with
-        ``status='error'`` over raising, so the trace is preserved and the
-        execution engine can apply retry policy.
-        """
-
-
-# Temporary compatibility alias (removed in the contract ticket).
-BaseTarget = AgentHarness
+__all__ = ["AgentHarness", "BaseTarget"]

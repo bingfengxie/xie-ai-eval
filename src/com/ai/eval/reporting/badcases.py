@@ -4,54 +4,54 @@ from __future__ import annotations
 
 import json
 
-from ..domain import SampleResult
+from ..domain import TrialResult
 
 
 def export_badcases(
-    results: list[SampleResult],
+    results: list[TrialResult],
     *,
     include_passed: bool = False,
     limit: int | None = None,
 ) -> str:
-    """Serialise failing samples as JSONL ready for a regression dataset."""
+    """Serialise failing trials as JSONL ready for a regression dataset."""
 
     selected = [
-        sample
-        for sample in results
-        if (include_passed or not sample.passed)
-        and sample.target.status not in {"hitl_pending", "hitl_expired"}
+        trial
+        for trial in results
+        if (include_passed or not trial.passed)
+        and trial.agent_harness.status not in {"hitl_pending", "hitl_expired"}
     ]
     if limit is not None:
         selected = selected[: max(0, limit)]
     lines = []
-    for sample in selected:
+    for trial in selected:
         record = {
-            "id": sample.sample.id,
-            "input": sample.sample.input,
-            "expected": sample.sample.expected,
-            "context": sample.sample.context,
-            "metadata": sample.sample.metadata,
-            "output": sample.target.output,
-            "status": sample.target.status,
-            "error": sample.target.error,
-            "passed": sample.passed,
+            "id": trial.task.id,
+            "input": trial.task.input,
+            "expected": trial.task.expected,
+            "context": trial.task.context,
+            "metadata": trial.task.metadata,
+            "output": trial.agent_harness.output,
+            "status": trial.agent_harness.status,
+            "error": trial.agent_harness.error,
+            "passed": trial.passed,
             "failed_metrics": [
-                metric.metric for metric in sample.metrics if not metric.passed
+                metric.metric for metric in trial.metrics if not metric.passed
             ],
-            "metrics": [metric.model_dump(mode="json") for metric in sample.metrics],
-            "trace": sample.target.trace.model_dump(mode="json"),
-            "attempts": sample.target.attempts,
-            "latency_ms": round(sample.target.latency_ms, 3),
-            "total_tokens": sample.target.total_tokens,
-            "cost_usd": round(sample.target.cost_usd, 8),
+            "metrics": [metric.model_dump(mode="json") for metric in trial.metrics],
+            "trace": trial.agent_harness.trace.model_dump(mode="json"),
+            "attempts": trial.agent_harness.attempts,
+            "latency_ms": round(trial.agent_harness.latency_ms, 3),
+            "total_tokens": trial.agent_harness.total_tokens,
+            "cost_usd": round(trial.agent_harness.cost_usd, 8),
             "hitl": (
-                sample.target.hitl.model_dump(mode="json")
-                if sample.target.hitl is not None
+                trial.agent_harness.hitl.model_dump(mode="json")
+                if trial.agent_harness.hitl is not None
                 else None
             ),
             "hitl_chain": [
                 interaction.model_dump(mode="json")
-                for interaction in sample.target.hitl_chain
+                for interaction in trial.agent_harness.hitl_chain
             ],
         }
         lines.append(json.dumps(record, ensure_ascii=False, default=str))

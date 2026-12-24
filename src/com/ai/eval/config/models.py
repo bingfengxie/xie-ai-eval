@@ -105,11 +105,11 @@ class OtelCorrelationConfig(_StrictModel):
     Correlation is intentionally two-phase:
 
     1. **Primary** — exact match on ``sample_id_attribute`` (default
-       ``xie_eval.sample_id``) against ``sample.id``.  act-agent maps the
+       ``xie_eval.sample_id``) against ``task.id``.  act-agent maps the
        ``X-Xie-Eval-Sample-Id`` request header to this span attribute.
     2. **Fallback** — after ``fallback_after_s`` seconds without a primary
        trace, match ``fallback_attributes`` (session / thread / request ids)
-       against sample metadata or the agent command's JSON stdout.
+       against task metadata or the agent command's JSON stdout.
 
     ``claim`` mode consumes the oldest unclaimed trace for the configured
     service and is kept for agents that cannot expose any correlation id.
@@ -130,7 +130,7 @@ class OtelCorrelationConfig(_StrictModel):
     fallback_after_s: float = Field(default=5.0, ge=0)
     # A matching trace is only claimed after it has been quiet (no new span
     # batch) for this long.  Multi-turn agents (e.g. act-agent HITL preview ->
-    # /resume) export several traces for the same sample; the early preview
+    # /resume) export several traces for the same task; the early preview
     # trace can look successful until the later turn is exported.  Keep 0 to
     # claim the first acceptable trace immediately.
     settle_s: float = Field(default=0.0, ge=0)
@@ -146,14 +146,14 @@ class OtelCorrelationConfig(_StrictModel):
 
 
 class OtelConfig(_StrictModel):
-    """Config for an ``otel`` type Target.
+    """Config for an ``otel`` type AgentHarness.
 
     In-process ``buffer`` mode is the default — the Agent code imports
-    :func:`com.ai.eval.targets.otel_target.get_global_span_buffer` and
+    :func:`com.ai.eval.agent_harness.otel_harness.get_global_span_buffer` and
     pushes spans into the buffer while running.  ``collector`` mode receives
     standard OTLP/HTTP spans (optionally starting the built-in receiver),
     optionally triggers an agent command, then correlates the trace to the
-    current sample.
+    current task.
     """
 
     service_name: str = ""
@@ -171,7 +171,7 @@ class OtelConfig(_StrictModel):
 
 
 class HttpConfig(_StrictModel):
-    """Config for an ``http`` type Target (Agent-as-a-Service)."""
+    """Config for an ``http`` type AgentHarness (Agent-as-a-Service)."""
 
     endpoint: str
     method: str = "POST"
@@ -205,11 +205,11 @@ class AgentHarnessConfig(_StrictModel):
             # Allow options-only for programmatic use; YAML users must set otel:
             pass
         if self.type == "http" and self.http is None:
-            raise ValueError("target.type=http requires target.http")
+            raise ValueError("agent harness type=http requires http config")
         return self
 
     def effective_options(self) -> dict[str, Any]:
-        """Flatten the sub-config into a single ``options`` dict consumed by Targets."""
+        """Flatten the sub-config into a single ``options`` dict consumed by AgentHarnesses."""
         opts: dict[str, Any] = dict(self.options)
         if self.type == "otel" and self.otel is not None:
             opts.update(self.otel.model_dump(exclude_none=True))
@@ -284,14 +284,14 @@ class EvaluationSuiteConfig(_StrictModel):
         self.agent_harness = value
 
     @model_validator(mode="after")
-    def _unique_evaluator_names(self) -> EvaluationSuiteConfig:
+    def _unique_grader_names(self) -> EvaluationSuiteConfig:
         seen: set[str] = set()
         for config in self.graders:
             name = config.name or config.type
             if name in seen:
                 raise ValueError(
-                    f"duplicate evaluator/metric name {name!r}; "
-                    "give each evaluator an explicit name"
+                    f"duplicate grader/metric name {name!r}; "
+                    "give each grader an explicit name"
                 )
             seen.add(name)
         return self

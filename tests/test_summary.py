@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from com.ai.eval.config import EvaluatorConfig
+from com.ai.eval.config import GraderConfig
 from com.ai.eval.domain import (
-    EvalSample,
-    MetricResult,
-    SampleResult,
-    TargetResult,
+    Task,
+    GraderResult,
+    TrialResult,
+    AgentRunResult,
 )
 from com.ai.eval.reporting import (
     MetricMeta,
@@ -22,14 +22,14 @@ def _result(
     status: str = "success",
     *,
     passed: bool = True,
-    metrics: list[MetricResult] | None = None,
+    metrics: list[GraderResult] | None = None,
     latency: float = 10.0,
     tokens: int = 5,
     cost: float = 0.01,
-) -> SampleResult:
-    return SampleResult(
-        sample=EvalSample(id=sample_id, input="q"),
-        target=TargetResult(
+) -> TrialResult:
+    return TrialResult(
+        task=Task(id=sample_id, input="q"),
+        agent_harness=AgentRunResult(
             sample_id=sample_id,
             status=status,  # type: ignore[arg-type]
             latency_ms=latency,
@@ -41,8 +41,8 @@ def _result(
     )
 
 
-def _metric(score: float, passed: bool, name: str = "answer") -> MetricResult:
-    return MetricResult(evaluator="contains", metric=name, score=score, passed=passed)
+def _metric(score: float, passed: bool, name: str = "answer") -> GraderResult:
+    return GraderResult(grader="contains", metric=name, score=score, passed=passed)
 
 
 def test_build_summary_counts_metrics_and_scores() -> None:
@@ -77,7 +77,7 @@ def test_build_summary_counts_metrics_and_scores() -> None:
     ]
     summary = build_summary(
         results,
-        [MetricMeta(metric="answer", evaluator="contains", required=True, weight=2.0)],
+        [MetricMeta(metric="answer", grader="contains", required=True, weight=2.0)],
         started_at=100.0,
         finished_at=102.0,
     )
@@ -105,7 +105,7 @@ def test_build_summary_alerts_for_metric_and_overall() -> None:
     ]
     summary = build_summary(
         results,
-        [MetricMeta(metric="answer", evaluator="contains")],
+        [MetricMeta(metric="answer", grader="contains")],
         thresholds={"answer": 0.9, "overall_pass_rate": 0.9, "missing_metric": 0.5},
     )
     assert {alert.metric for alert in summary.alerts} == {
@@ -122,7 +122,7 @@ def test_build_summary_alerts_for_metric_and_overall() -> None:
 def test_no_data_metrics_stay_zero() -> None:
     summary = build_summary(
         [_result("s1", status="error", passed=False)],
-        [MetricMeta(metric="answer", evaluator="contains")],
+        [MetricMeta(metric="answer", grader="contains")],
     )
     assert summary.metrics[0].count == 0
     assert summary.metrics[0].pass_rate == 0.0
@@ -147,11 +147,11 @@ def test_derive_run_status() -> None:
 def test_metric_metas_from_config() -> None:
     metas = metric_metas_from_config(
         [
-            EvaluatorConfig(type="contains", name="answer", weight=2.0),
-            EvaluatorConfig(type="llm_judge", name="quality", required=False),
+            GraderConfig(type="contains", name="answer", weight=2.0),
+            GraderConfig(type="llm_judge", name="quality", required=False),
         ]
     )
     assert metas[0].metric == "answer"
     assert metas[0].weight == 2.0
     assert metas[1].required is False
-    assert metas[1].evaluator == "llm_judge"
+    assert metas[1].grader == "llm_judge"

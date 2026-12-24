@@ -16,12 +16,12 @@ from com.ai.eval.config import (
     OtelConfig,
     OtelCorrelationConfig,
     OtelReceiverConfig,
-    TargetConfig,
+    AgentHarnessConfig,
 )
-from com.ai.eval.domain import EvalSample
+from com.ai.eval.domain import Task
 from com.ai.eval.otlp import OtlpReceiver, decode_otlp
 from com.ai.eval.storage import PostgresStore
-from com.ai.eval.targets.registry import build_target
+from com.ai.eval.agent_harness.registry import build_agent_harness
 
 
 def _unique(prefix: str) -> str:
@@ -284,7 +284,7 @@ def _collector_config(
     settle_s: float = 0.0,
     wait_timeout_s: float = 0.3,
     agent_command: list[str] | None = None,
-) -> TargetConfig:
+) -> AgentHarnessConfig:
     otel = OtelConfig(
         service_name="act-agent",
         mode="collector",
@@ -298,7 +298,7 @@ def _collector_config(
         wait_timeout_s=wait_timeout_s,
         poll_interval_s=0.02,
     )
-    return TargetConfig.model_validate(
+    return AgentHarnessConfig.model_validate(
         {"type": "otel", "name": "act-agent", "otel": otel}
     )
 
@@ -378,10 +378,10 @@ async def test_collector_target_correlates_and_converts_trace(store: PostgresSto
     run_id = _unique("run")
     try:
         _save_trace(store, trace_id, sample_id=sample_id)
-        target = build_target(_collector_config(), store=store)
+        target = build_agent_harness(_collector_config(), store=store)
         target.run_id = run_id
         try:
-            result = await target.run(EvalSample(id=sample_id, input="新建活动"))
+            result = await target.run(Task(id=sample_id, input="新建活动"))
         finally:
             target.close()
 
@@ -405,10 +405,10 @@ async def test_collector_waits_for_ok_trace_when_error_trace_arrives_first(store
     run_id = _unique("run")
     try:
         _save_trace(store, trace_id, sample_id=sample_id, status_code=2)
-        target = build_target(_collector_config(), store=store)
+        target = build_agent_harness(_collector_config(), store=store)
         target.run_id = run_id
         try:
-            result = await target.run(EvalSample(id=sample_id, input="新建活动"))
+            result = await target.run(Task(id=sample_id, input="新建活动"))
         finally:
             target.close()
         assert result.status == "timeout"
@@ -424,10 +424,10 @@ async def test_collector_switches_to_ok_trace_when_it_arrives(store: PostgresSto
     run_id = _unique("run")
     try:
         _save_trace(store, error_trace_id, sample_id=sample_id, status_code=2)
-        target = build_target(_collector_config(), store=store)
+        target = build_agent_harness(_collector_config(), store=store)
         target.run_id = run_id
         task = asyncio.create_task(
-            target.run(EvalSample(id=sample_id, input="新建活动"))
+            target.run(Task(id=sample_id, input="新建活动"))
         )
         await asyncio.sleep(0.05)
         _save_trace(store, ok_trace_id, sample_id=sample_id)
@@ -455,12 +455,12 @@ async def test_collector_settles_before_claiming_preview_trace(store: PostgresSt
     run_id = _unique("run")
     try:
         _save_trace(store, preview_id, sample_id=sample_id)
-        target = build_target(
+        target = build_agent_harness(
             _collector_config(settle_s=0.4, wait_timeout_s=5.0), store=store
         )
         target.run_id = run_id
         task = asyncio.create_task(
-            target.run(EvalSample(id=sample_id, input="新建活动"))
+            target.run(Task(id=sample_id, input="新建活动"))
         )
         await asyncio.sleep(0.1)
         _save_trace(store, final_id, sample_id=sample_id)
@@ -494,11 +494,11 @@ async def test_collector_prefers_exact_sample_id_over_session_fallback(store: Po
             include_sample_id=False,
             session_id=session_id,
         )
-        target = build_target(_collector_config(fallback_after_s=0), store=store)
+        target = build_agent_harness(_collector_config(fallback_after_s=0), store=store)
         target.run_id = run_id
         try:
             result = await target.run(
-                EvalSample(
+                Task(
                     id=sample_id, input="新建活动", metadata={"session_id": session_id}
                 )
             )
@@ -526,11 +526,11 @@ async def test_collector_falls_back_to_session_id(store: PostgresStore) -> None:
             include_sample_id=False,
             session_id=session_id,
         )
-        target = build_target(_collector_config(fallback_after_s=0), store=store)
+        target = build_agent_harness(_collector_config(fallback_after_s=0), store=store)
         target.run_id = run_id
         try:
             result = await target.run(
-                EvalSample(
+                Task(
                     id=sample_id, input="新建活动", metadata={"session_id": session_id}
                 )
             )
@@ -551,11 +551,11 @@ async def test_collector_uses_explicit_trace_id(store: PostgresStore) -> None:
     try:
         _save_trace(store, trace_id, sample_id=other_sample_id)
         cfg = _collector_config()
-        target = build_target(cfg, store=store)
+        target = build_agent_harness(cfg, store=store)
         target.run_id = run_id
         try:
             result = await target.run(
-                EvalSample(
+                Task(
                     id=sample_id, input="新建活动", metadata={"trace_id": trace_id}
                 )
             )
@@ -577,13 +577,13 @@ async def test_collector_fails_fast_when_agent_command_exits_nonzero(
         "-c",
         "import sys; sys.stderr.write('session limit reached'); sys.exit(1)",
     ]
-    target = build_target(
+    target = build_agent_harness(
         _collector_config(agent_command=command, wait_timeout_s=5.0), store=store
     )
     target.run_id = run_id
     started = time.monotonic()
     try:
-        result = await target.run(EvalSample(id=sample_id, input="新建活动"))
+        result = await target.run(Task(id=sample_id, input="新建活动"))
     finally:
         target.close()
 

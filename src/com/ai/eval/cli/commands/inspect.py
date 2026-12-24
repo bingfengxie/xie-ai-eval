@@ -29,7 +29,7 @@ def cmd_list_runs(args: argparse.Namespace) -> int:
         print("No runs found.")
         return 0
     print(
-        f"{'RUN ID':<48} {'TASK':<26} {'TARGET':<18} {'STATUS':<10} {'PASS':>8} STARTED"
+        f"{'RUN ID':<48} {'TASK':<26} {'AGENT HARNESS':<18} {'STATUS':<10} {'PASS':>8} STARTED"
     )
     for run in runs:
         pass_rate = pct(run.summary.pass_rate) if run.summary else "-"
@@ -46,12 +46,12 @@ def cmd_show_run(args: argparse.Namespace) -> int:
         run = platform.get_run(args.run_id)
         if run is None:
             raise EvalError(f"run not found: {args.run_id}")
-        results = platform.get_samples(args.run_id)
+        results = platform.get_trials(args.run_id)
     finally:
         platform.close()
     if args.json:
         payload = run.model_dump(mode="json")
-        payload["samples"] = [sample.model_dump(mode="json") for sample in results]
+        payload["trials"] = [trial.model_dump(mode="json") for trial in results]
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 
@@ -75,8 +75,8 @@ def cmd_show_run(args: argparse.Namespace) -> int:
             )
         for alert in summary.alerts:
             print(f"ALERT: {alert.message}")
-    failures = [sample for sample in results if not sample.passed]
-    print(f"Failed samples: {len(failures)}")
-    for sample in failures[:10]:
-        print(f"  - {sample.sample.id}: {sample.target.error or 'metric failure'}")
+    failures = [trial for trial in results if not trial.passed]
+    print(f"Failed trials: {len(failures)}")
+    for trial in failures[:10]:
+        print(f"  - {trial.task.id}: {trial.agent_harness.error or 'metric failure'}")
     return 0

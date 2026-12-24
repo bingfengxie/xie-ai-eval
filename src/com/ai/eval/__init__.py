@@ -1,7 +1,7 @@
 """xie-ai-eval: a lightweight, reproducible AI evaluation platform.
 
 The public convenience API lives in :mod:`com.ai.eval.api`; semantic
-sub-packages are importable directly (``config``, ``targets``, ``evaluators``,
+sub-packages are importable directly (``config``, ``agent_harness``, ``graders``,
 ``execution``, ``reporting``, ``storage``, ``application``, ``cli``).
 """
 

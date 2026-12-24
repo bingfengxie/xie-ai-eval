@@ -6,7 +6,7 @@ description: >
 dataset:
   path: ../datasets/act_agent_activity.jsonl
 
-target:
+agent_harness:
   type: otel
   name: act-agent
   otel:
@@ -38,7 +38,7 @@ target:
     wait_timeout_s: 60
     poll_interval_s: 0.2
 
-evaluators:
+graders:
   - type: tool_call
     name: activity_created
     required: true
@@ -55,7 +55,7 @@ budget:
   max_seconds: 180
   max_tokens: 200000
   max_cost_usd: 1.0
-  per_sample_timeout_s: 90
+  per_trial_timeout_s: 90
 
 concurrency:
   shards: 1

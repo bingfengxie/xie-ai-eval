@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from ..domain import RunRecord, SampleResult
+from ..domain import EvaluationRun, TrialResult
 from .formatting import fmt_time, md_cell, pct, score, trace_lines, truncate_text
 
 
-def render_markdown(run: RunRecord, results: list[SampleResult]) -> str:
+def render_markdown(run: EvaluationRun, results: list[TrialResult]) -> str:
     summary = run.summary
     lines: list[str] = []
     lines.append(f"# AI Evaluation Report: {run.task_name}")
@@ -20,12 +20,12 @@ def render_markdown(run: RunRecord, results: list[SampleResult]) -> str:
             "| Field | Value |",
             "| --- | --- |",
             f"| Run ID | `{run.id}` |",
-            f"| Target | {run.target_name} |",
+            f"| Agent harness | {run.target_name} |",
             f"| Status | **{run.status}** |",
             f"| Started | {fmt_time(summary.started_at)} |",
             f"| Duration | {summary.duration_s:.2f}s |",
-            f"| Samples | {summary.total} (success {summary.succeeded}, failed {summary.failed}, skipped {summary.skipped}, pending {summary.pending}) |",
-            f"| Passed samples | {summary.passed} / {summary.total} ({pct(summary.pass_rate)}) |",
+            f"| Trials | {summary.total} (success {summary.succeeded}, failed {summary.failed}, skipped {summary.skipped}, pending {summary.pending}) |",
+            f"| Passed trials | {summary.passed} / {summary.total} ({pct(summary.pass_rate)}) |",
             f"| Weighted score | {score(summary.overall_score)} |",
             f"| Avg / P95 latency | {summary.avg_latency_ms:.1f} ms / {summary.p95_latency_ms:.1f} ms |",
             f"| Tokens / cost | {summary.total_tokens} / ${summary.total_cost_usd:.6f} |",
@@ -43,35 +43,35 @@ def render_markdown(run: RunRecord, results: list[SampleResult]) -> str:
     lines.append("## Metrics")
     lines.append("")
     lines.append(
-        "| Metric | Evaluator | Required | Count | Passed | Pass rate | Mean score |"
+        "| Metric | Grader | Required | Count | Passed | Pass rate | Mean score |"
     )
     lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: |")
     for metric in summary.metrics:
         lines.append(
-            f"| {md_cell(metric.metric)} | {md_cell(metric.evaluator)} | "
+            f"| {md_cell(metric.metric)} | {md_cell(metric.grader)} | "
             f"{'yes' if metric.required else 'no'} | {metric.count} | {metric.passed} | "
             f"{pct(metric.pass_rate)} | {score(metric.mean_score)} |"
         )
     lines.append("")
 
-    hitl_samples = [
-        sample
-        for sample in results
-        if sample.target.hitl is not None or sample.target.hitl_chain
+    hitl_trials = [
+        trial
+        for trial in results
+        if trial.agent_harness.hitl is not None or trial.agent_harness.hitl_chain
     ]
-    if hitl_samples:
-        lines.append(f"## HITL interactions ({len(hitl_samples)} sample(s))")
+    if hitl_trials:
+        lines.append(f"## HITL interactions ({len(hitl_trials)} trial(s))")
         lines.append("")
         lines.append(
-            "| Sample | Status | Seq | HITL state | Tools | Previous trace | "
+            "| Trial | Status | Seq | HITL state | Tools | Previous trace | "
             "Preview trace | Final trace | Reason |"
         )
         lines.append(
             "| --- | --- | ---: | --- | --- | --- | --- | --- | --- |"
         )
-        for sample in hitl_samples:
-            chain = sample.target.hitl_chain or (
-                [sample.target.hitl] if sample.target.hitl else []
+        for trial in hitl_trials:
+            chain = trial.agent_harness.hitl_chain or (
+                [trial.agent_harness.hitl] if trial.agent_harness.hitl else []
             )
             for hitl in chain:
                 tools = ", ".join(
@@ -80,7 +80,7 @@ def render_markdown(run: RunRecord, results: list[SampleResult]) -> str:
                     if call.get("name")
                 )
                 lines.append(
-                    f"| `{sample.sample.id}` | `{sample.target.status}` | "
+                    f"| `{trial.task.id}` | `{trial.agent_harness.status}` | "
                     f"{hitl.seq} | `{hitl.state}` | {md_cell(tools or '-')} | "
                     f"`{hitl.previous_trace_id or '-'}` | "
                     f"`{hitl.preview_trace_id or '-'}` | "
@@ -90,31 +90,31 @@ def render_markdown(run: RunRecord, results: list[SampleResult]) -> str:
         lines.append("")
 
     failures = [
-        sample
-        for sample in results
-        if not sample.passed
-        and sample.target.status not in {"hitl_pending", "hitl_expired"}
+        trial
+        for trial in results
+        if not trial.passed
+        and trial.agent_harness.status not in {"hitl_pending", "hitl_expired"}
     ]
-    lines.append(f"## Failed samples ({len(failures)})")
+    lines.append(f"## Failed trials ({len(failures)})")
     lines.append("")
     if not failures:
-        lines.append("_All samples passed._")
+        lines.append("_All trials passed._")
         lines.append("")
-    for sample in failures[:25]:
+    for trial in failures[:25]:
         failed_metrics = [
-            metric.metric for metric in sample.metrics if not metric.passed
+            metric.metric for metric in trial.metrics if not metric.passed
         ]
-        lines.append(f"### `{sample.sample.id}`")
+        lines.append(f"### `{trial.task.id}`")
         lines.append("")
-        lines.append(f"- Status: `{sample.target.status}`")
-        lines.append(f"- Input: {md_cell(truncate_text(sample.sample.input, 500))}")
+        lines.append(f"- Status: `{trial.agent_harness.status}`")
+        lines.append(f"- Input: {md_cell(truncate_text(trial.task.input, 500))}")
         lines.append(
-            f"- Expected: `{md_cell(truncate_text(sample.sample.expected, 500))}`"
+            f"- Expected: `{md_cell(truncate_text(trial.task.expected, 500))}`"
         )
-        lines.append(f"- Output: {md_cell(truncate_text(sample.target.output, 800))}")
-        if sample.target.error:
+        lines.append(f"- Output: {md_cell(truncate_text(trial.agent_harness.output, 800))}")
+        if trial.agent_harness.error:
             lines.append(
-                f"- Error: `{md_cell(truncate_text(sample.target.error, 500))}`"
+                f"- Error: `{md_cell(truncate_text(trial.agent_harness.error, 500))}`"
             )
         if failed_metrics:
             lines.append(
@@ -123,12 +123,12 @@ def render_markdown(run: RunRecord, results: list[SampleResult]) -> str:
         lines.append("- Trace:")
         lines.append("")
         lines.append("```text")
-        lines.extend(trace_lines(sample))
+        lines.extend(trace_lines(trial))
         lines.append("```")
         lines.append("")
     if len(failures) > 25:
         lines.append(
-            f"_... {len(failures) - 25} more failed samples are available in CSV._"
+            f"_... {len(failures) - 25} more failed trials are available in CSV._"
         )
         lines.append("")
 

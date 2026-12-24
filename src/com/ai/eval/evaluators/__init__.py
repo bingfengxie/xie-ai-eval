@@ -1,33 +1,4 @@
-"""Evaluator engine: rules and LLM judges."""
+"""Compatibility shim for the renamed ``com.ai.eval.graders`` package."""
 
-from .base import BaseEvaluator, EvalContext
-from .judge import LLMJudgeEvaluator
-from .registry import EVALUATOR_TYPES, create_evaluator, create_evaluators
-from .rules import (
-    ContainsEvaluator,
-    ExactMatchEvaluator,
-    JSONSchemaEvaluator,
-    NumericEvaluator,
-    RegexEvaluator,
-    RetrievalHitEvaluator,
-    ToolCallEvaluator,
-)
-from .utils import extract_json, normalize_text
-
-__all__ = [
-    "EVALUATOR_TYPES",
-    "BaseEvaluator",
-    "ContainsEvaluator",
-    "EvalContext",
-    "ExactMatchEvaluator",
-    "JSONSchemaEvaluator",
-    "LLMJudgeEvaluator",
-    "NumericEvaluator",
-    "RegexEvaluator",
-    "RetrievalHitEvaluator",
-    "ToolCallEvaluator",
-    "create_evaluator",
-    "create_evaluators",
-    "extract_json",
-    "normalize_text",
-]
+from com.ai.eval.graders import *  # noqa: F401,F403
+from com.ai.eval.graders import __all__

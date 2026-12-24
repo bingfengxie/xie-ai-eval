@@ -6,17 +6,17 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..domain import RunRecord, SampleResult
+from ..domain import EvaluationRun, TrialResult
 from .badcases import export_badcases
 from .compare import render_comparison_markdown
-from .csv_export import render_metrics_csv, render_samples_csv
+from .csv_export import render_metrics_csv, render_trials_csv
 from .html import render_comparison_html, render_html
 from .markdown import render_markdown
 
 
 def write_run_artifacts(
-    run: RunRecord,
-    results: list[SampleResult],
+    run: EvaluationRun,
+    results: list[TrialResult],
     output_root: str | Path,
 ) -> dict[str, str]:
     run_dir = Path(output_root).expanduser().resolve() / run.id
@@ -30,7 +30,7 @@ def write_run_artifacts(
     }
     artifacts["report_md"].write_text(render_markdown(run, results), encoding="utf-8")
     artifacts["report_html"].write_text(render_html(run, results), encoding="utf-8")
-    artifacts["samples_csv"].write_text(render_samples_csv(results), encoding="utf-8")
+    artifacts["samples_csv"].write_text(render_trials_csv(results), encoding="utf-8")
     artifacts["metrics_csv"].write_text(render_metrics_csv(results), encoding="utf-8")
     artifacts["badcases_jsonl"].write_text(export_badcases(results), encoding="utf-8")
     return {name: str(path) for name, path in artifacts.items()}

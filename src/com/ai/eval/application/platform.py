@@ -8,11 +8,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ..config import TaskConfig, redact_config
+from ..config import EvaluationSuiteConfig, redact_config
 from ..datasets import dataset_fingerprint, load_dataset
-from ..domain import HitlInfo, RunRecord, SampleResult
+from ..domain import HitlInfo, EvaluationRun, TrialResult
 from ..errors import EvalError
-from ..evaluators import create_evaluators
+from ..graders import create_graders
 from ..execution import (
     ExecutionEngine,
     PriorityScheduler,
@@ -40,7 +40,7 @@ from ..reporting import (
     render_html,
     render_markdown,
     render_metrics_csv,
-    render_samples_csv,
+    render_trials_csv,
     write_comparison_artifacts,
     write_run_artifacts,
 )
@@ -51,8 +51,8 @@ from ..reporting import (
     export_badcases as build_badcases,
 )
 from ..storage import PostgresStore, RunStore, resolve_dsn
-from ..targets import build_target
-from ..targets.otel_target import result_from_trace
+from ..agent_harness import build_agent_harness
+from ..agent_harness.otel_harness import result_from_trace
 from .notifications import WebhookSender, default_webhook_sender, notify_webhook
 from .outcome import RunOutcome
 from .run_ids import generate_run_id
@@ -84,7 +84,7 @@ class EvalPlatform:
 
     async def run_task(
         self,
-        config: TaskConfig,
+        config: EvaluationSuiteConfig,
         *,
         run_id: str | None = None,
         output_dir: str | Path | None = None,
@@ -106,7 +106,7 @@ class EvalPlatform:
 
     async def _run_task(
         self,
-        config: TaskConfig,
+        config: EvaluationSuiteConfig,
         *,
         run_id: str,
         output_dir: str | Path | None = None,
@@ -114,24 +114,24 @@ class EvalPlatform:
         write_reports: bool = True,
     ) -> RunOutcome:
         logger.info(
-            "run request received run_id=%s task=%s target_type=%s dataset=%s",
+            "run request received run_id=%s suite=%s agent_harness_type=%s dataset=%s",
             run_id,
             config.name,
-            config.target.type,
+            config.agent_harness.type,
             config.dataset.path,
         )
         samples = load_dataset(config.dataset)
         logger.info(
-            "dataset loaded run_id=%s task=%s samples=%d",
+            "dataset loaded run_id=%s suite=%s tasks=%d",
             run_id,
             config.name,
             len(samples),
         )
-        target = build_target(config.target, store=self.store)
-        evaluators = create_evaluators(config.evaluators)
+        agent_harness = build_agent_harness(config.agent_harness, store=self.store)
+        graders = create_graders(config.graders)
 
-        if hasattr(target, "run_id"):
-            target.run_id = run_id
+        if hasattr(agent_harness, "run_id"):
+            agent_harness.run_id = run_id
         started_at = time.time()
         stored_config = redact_config(config.model_dump(mode="json"))
         if output_dir is not None:
@@ -140,17 +140,17 @@ class EvalPlatform:
             "fingerprint": dataset_fingerprint(samples),
             "samples": len(samples),
         }
-        run = RunRecord(
+        run = EvaluationRun(
             id=run_id,
             task_name=config.name,
-            target_name=target.name,
+            target_name=agent_harness.name,
             status="running",
             started_at=started_at,
             config=stored_config,
         )
         await asyncio.to_thread(self.store.upsert_run, run)
         logger.info(
-            "run persisted (started) run_id=%s task=%s target=%s status=%s",
+            "run persisted (started) run_id=%s task=%s agent_harness=%s status=%s",
             run.id,
             run.task_name,
             run.target_name,
@@ -158,8 +158,8 @@ class EvalPlatform:
         )
 
         engine = ExecutionEngine(
-            target,
-            evaluators,
+            agent_harness,
+            graders,
             budget=config.budget,
             retries=config.retries,
             concurrency=config.concurrency,
@@ -168,13 +168,13 @@ class EvalPlatform:
         engine.run_id = run_id
 
         def close_target() -> None:
-            close = getattr(target, "close", None)
+            close = getattr(agent_harness, "close", None)
             if callable(close):
                 try:
                     close()
                 except Exception:
                     logger.exception(
-                        "target close failed run_id=%s task=%s", run.id, run.task_name
+                        "agent harness close failed run_id=%s task=%s", run.id, run.task_name
                     )
 
         try:
@@ -200,7 +200,7 @@ class EvalPlatform:
             finished_at = time.time()
             summary = build_summary(
                 results,
-                metric_metas_from_config(config.evaluators),
+                metric_metas_from_config(config.graders),
                 thresholds=config.alerting.thresholds,
                 started_at=started_at,
                 finished_at=finished_at,
@@ -226,7 +226,7 @@ class EvalPlatform:
             # receiver shutdown must never discard a completed evaluation.
             await asyncio.to_thread(self.store.save_run, run, results)
             logger.info(
-                "run persisted (completed) run_id=%s samples=%d metrics=%d",
+                "run persisted (completed) run_id=%s trials=%d metrics=%d",
                 run.id,
                 len(results),
                 sum(len(result.metrics) for result in results),
@@ -258,13 +258,13 @@ class EvalPlatform:
                     self.webhook_sender, config.alerting.webhook_url, run
                 )
 
-            return RunOutcome(run=run, samples=results, artifacts=artifacts)
+            return RunOutcome(run=run, trials=results, artifacts=artifacts)
         finally:
             close_target()
 
     async def run_tasks(
         self,
-        configs: list[TaskConfig],
+        configs: list[EvaluationSuiteConfig],
         *,
         workers: int = 2,
         output_dir: str | Path | None = None,
@@ -293,14 +293,14 @@ class EvalPlatform:
             raise EvalError("; ".join(errors))
         return [outcome.result for outcome in outcomes]
 
-    def get_run(self, run_id: str) -> RunRecord | None:
+    def get_run(self, run_id: str) -> EvaluationRun | None:
         return self.store.get_run(run_id)
 
-    def list_runs(self, limit: int = 50) -> list[RunRecord]:
+    def list_runs(self, limit: int = 50) -> list[EvaluationRun]:
         return self.store.list_runs(limit=limit)
 
-    def get_samples(self, run_id: str) -> list[SampleResult]:
-        return self.store.get_sample_results(run_id)
+    def get_trials(self, run_id: str) -> list[TrialResult]:
+        return self.store.get_trial_results(run_id)
 
     def write_reports(
         self,
@@ -312,7 +312,7 @@ class EvalPlatform:
         run = self.store.get_run(run_id)
         if run is None:
             raise EvalError(f"run not found: {run_id}")
-        results = self.store.get_sample_results(run_id)
+        results = self.store.get_trial_results(run_id)
         if output_dir is not None:
             run_dir = Path(output_dir).expanduser().resolve()
         else:
@@ -332,7 +332,7 @@ class EvalPlatform:
             artifacts["report_html"] = str(path)
         if "csv" in formats:
             samples_path = run_dir / "samples.csv"
-            samples_path.write_text(render_samples_csv(results), encoding="utf-8")
+            samples_path.write_text(render_trials_csv(results), encoding="utf-8")
             metrics_path = run_dir / "metrics.csv"
             metrics_path.write_text(render_metrics_csv(results), encoding="utf-8")
             artifacts["samples_csv"] = str(samples_path)
@@ -356,9 +356,9 @@ class EvalPlatform:
             raise EvalError(f"candidate run not found: {candidate_id}")
         comparison = build_comparison(
             baseline,
-            self.store.get_sample_results(baseline_id),
+            self.store.get_trial_results(baseline_id),
             candidate,
-            self.store.get_sample_results(candidate_id),
+            self.store.get_trial_results(candidate_id),
         )
         artifacts = write_comparison_artifacts(comparison, output_dir)
         return comparison, artifacts
@@ -374,7 +374,7 @@ class EvalPlatform:
         run = self.store.get_run(run_id)
         if run is None:
             raise EvalError(f"run not found: {run_id}")
-        results = self.store.get_sample_results(run_id)
+        results = self.store.get_trial_results(run_id)
         content = build_badcases(results, include_passed=include_passed, limit=limit)
         if output is None:
             return content
@@ -418,8 +418,8 @@ class EvalPlatform:
             raise EvalError(f"run not found: {run_id}")
         token = set_run_id(run.id)
         try:
-            config = _task_config_from_run(run)
-            otel = config.target.otel
+            config = _suite_config_from_run(run)
+            otel = config.agent_harness.otel
             if otel is None:
                 raise EvalError(
                     f"run {run.id} does not use an otel target; HITL reconcile "
@@ -436,28 +436,28 @@ class EvalPlatform:
                 if correlation is not None
                 else 86400.0
             )
-            evaluators = create_evaluators(config.evaluators)
+            graders = create_graders(config.graders)
             results = await asyncio.to_thread(
-                self.store.get_sample_results, run.id
+                self.store.get_trial_results, run.id
             )
             reconciled = expired = 0
             changed = False
 
             for index, result in enumerate(results):
-                target = result.target
-                if not target.hitl and not target.hitl_chain:
+                agent_run = result.agent_harness
+                if not agent_run.hitl and not agent_run.hitl_chain:
                     continue
                 chain = await self._load_hitl_chain(
                     run, result, sample_attr, otel.service_name or None
                 )
-                if chain and target.hitl_chain != chain:
-                    target.hitl_chain = chain
-                    target.hitl = latest_hitl(chain)
+                if chain and agent_run.hitl_chain != chain:
+                    agent_run.hitl_chain = chain
+                    agent_run.hitl = latest_hitl(chain)
                     changed = True
-                hitl = target.hitl
-                if target.status == "hitl_expired":
+                hitl = agent_run.hitl
+                if agent_run.status == "hitl_expired":
                     continue
-                if target.status != "hitl_pending":
+                if agent_run.status != "hitl_pending":
                     # Approved/cancelled results are not re-evaluated, but the
                     # chain above backfills preview_trace_id for them.
                     continue
@@ -474,7 +474,7 @@ class EvalPlatform:
                             self.store.claim_otel_trace,
                             trace_id,
                             run_id=run.id,
-                            sample_id=result.sample.id,
+                            sample_id=result.task.id,
                         )
                         chain = chain or await self._load_hitl_chain(
                             run, result, sample_attr, otel.service_name or None
@@ -494,25 +494,25 @@ class EvalPlatform:
                             last.decided_at = time.time()
                             if cancelled and not last.reason:
                                 last.reason = "user rejected confirmation"
-                        new_target = result_from_trace(
+                        new_agent_run = result_from_trace(
                             trace,
-                            result.sample,
+                            result.task,
                             run_id=run.id,
                             agent_name=run.target_name,
                             hitl_chain=chain,
                         )
                         metrics = await evaluate_metrics(
-                            result.sample, new_target, evaluators
+                            result.task, new_agent_run, graders
                         )
                         required = [
                             metric
-                            for metric, evaluator in zip(metrics, evaluators)
-                            if evaluator.required
+                            for metric, grader in zip(metrics, graders)
+                            if grader.required
                         ]
                         passed = all(metric.passed for metric in required)
-                        results[index] = SampleResult(
-                            sample=result.sample,
-                            target=new_target,
+                        results[index] = TrialResult(
+                            task=result.task,
+                            agent_harness=new_agent_run,
                             metrics=metrics,
                             passed=passed,
                         )
@@ -523,7 +523,7 @@ class EvalPlatform:
                             "interactions=%d state=%s final_trace_id=%s "
                             "passed=%s",
                             run.id,
-                            result.sample.id,
+                            result.task.id,
                             len(chain),
                             aggregate_hitl_state(chain),
                             trace_id,
@@ -543,10 +543,10 @@ class EvalPlatform:
                                 "no resume trace within "
                                 f"{expire_after_s:.0f}s"
                             )
-                            target.hitl_chain = chain
-                            target.hitl = latest_hitl(chain)
+                            agent_run.hitl_chain = chain
+                            agent_run.hitl = latest_hitl(chain)
                         else:
-                            target.hitl = hitl.model_copy(
+                            agent_run.hitl = hitl.model_copy(
                                 update={
                                     "state": "expired",
                                     "reason": (
@@ -555,17 +555,17 @@ class EvalPlatform:
                                     ),
                                 }
                             )
-                        new_target = target.model_copy(
+                        new_agent_run = agent_run.model_copy(
                             deep=True,
                             update={
                                 "status": "hitl_expired",
-                                "hitl": target.hitl,
-                                "hitl_chain": target.hitl_chain,
+                                "hitl": agent_run.hitl,
+                                "hitl_chain": agent_run.hitl_chain,
                             },
                         )
-                        results[index] = SampleResult(
-                            sample=result.sample,
-                            target=new_target,
+                        results[index] = TrialResult(
+                            task=result.task,
+                            agent_harness=new_agent_run,
                             metrics=[],
                             passed=False,
                         )
@@ -575,13 +575,13 @@ class EvalPlatform:
             pending = sum(
                 1
                 for result in results
-                if result.target.status == "hitl_pending"
+                if result.agent_harness.status == "hitl_pending"
             )
             if changed:
                 finished_at = time.time()
                 summary = build_summary(
                     results,
-                    metric_metas_from_config(config.evaluators),
+                    metric_metas_from_config(config.graders),
                     thresholds=config.alerting.thresholds,
                     started_at=(
                         run.summary.started_at
@@ -622,14 +622,14 @@ class EvalPlatform:
 
     async def _find_resume_trace(
         self,
-        run: RunRecord,
-        result: SampleResult,
+        run: EvaluationRun,
+        result: TrialResult,
         sample_attr: str,
         service_name: str | None,
     ) -> dict[str, Any] | None:
-        hitl = result.target.hitl
+        hitl = result.agent_harness.hitl
         since = (hitl.received_at if hitl is not None else None) or run.started_at
-        candidates = {sample_attr: result.sample.id}
+        candidates = {sample_attr: result.task.id}
         # A resume triggered by a real user (not the eval driver) usually has
         # no X-Xie-Eval-Sample-Id header.  Fall back to the session/thread ids
         # captured from the HITL preview, or from the sample metadata.
@@ -638,7 +638,7 @@ class EvalPlatform:
             if value:
                 candidates[key] = str(value)
                 candidates[f"langsmith.metadata.{key}"] = str(value)
-            metadata_value = result.sample.metadata.get(key)
+            metadata_value = result.task.metadata.get(key)
             if metadata_value:
                 candidates[key] = str(metadata_value)
                 candidates[f"langsmith.metadata.{key}"] = str(metadata_value)
@@ -674,20 +674,20 @@ class EvalPlatform:
 
     async def _load_hitl_chain(
         self,
-        run: RunRecord,
-        result: SampleResult,
+        run: EvaluationRun,
+        result: TrialResult,
         sample_attr: str,
         service_name: str | None,
     ) -> list[HitlInfo]:
-        existing = list(result.target.hitl_chain or [])
-        if not existing and result.target.hitl is not None:
-            existing = [result.target.hitl]
+        existing = list(result.agent_harness.hitl_chain or [])
+        if not existing and result.agent_harness.hitl is not None:
+            existing = [result.agent_harness.hitl]
         fallback: dict[str, str] = {}
         for key in ("session_id", "thread_id"):
             value = None
             for interaction in existing:
                 value = getattr(interaction, key, None) or value
-            value = value or result.sample.metadata.get(key)
+            value = value or result.task.metadata.get(key)
             if value:
                 fallback[key] = str(value)
                 fallback[f"langsmith.metadata.{key}"] = str(value)
@@ -698,7 +698,7 @@ class EvalPlatform:
         try:
             traces = await asyncio.to_thread(
                 self.store.list_otel_traces_for_sample,
-                result.sample.id,
+                result.task.id,
                 sample_attr=sample_attr,
                 fallback=fallback or None,
                 service_name=service_name,
@@ -709,21 +709,21 @@ class EvalPlatform:
             logger.exception(
                 "failed to load HITL trace chain run_id=%s sample_id=%s",
                 run.id,
-                result.sample.id,
+                result.task.id,
             )
             traces = []
         chain = build_hitl_chain(traces)
         return chain or existing
 
 
-def _task_config_from_run(run: RunRecord) -> TaskConfig:
+def _suite_config_from_run(run: EvaluationRun) -> EvaluationSuiteConfig:
     payload = {
         key: value
         for key, value in run.config.items()
         if not str(key).startswith("_")
     }
     try:
-        return TaskConfig.model_validate(payload)
+        return EvaluationSuiteConfig.model_validate(payload)
     except Exception as exc:
         raise EvalError(
             f"stored config for run {run.id} cannot be reloaded: {exc}"
