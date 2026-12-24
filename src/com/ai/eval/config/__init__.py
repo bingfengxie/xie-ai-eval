@@ -1,12 +1,15 @@
-"""Task configuration: schema, loading and secret redaction."""
+"""Evaluation suite configuration: schema, loading and secret redaction."""
 
 from .loader import load_task_config, load_task_config_from_dict
 from .models import (
+    AgentHarnessConfig,
     AlertingConfig,
     BudgetConfig,
     ConcurrencyConfig,
     DatasetConfig,
+    EvaluationSuiteConfig,
     EvaluatorConfig,
+    GraderConfig,
     HitlConfig,
     HttpConfig,
     OtelConfig,
@@ -19,11 +22,14 @@ from .models import (
 from .redaction import redact_config
 
 __all__ = [
+    "AgentHarnessConfig",
     "AlertingConfig",
     "BudgetConfig",
     "ConcurrencyConfig",
     "DatasetConfig",
+    "EvaluationSuiteConfig",
     "EvaluatorConfig",
+    "GraderConfig",
     "HitlConfig",
     "HttpConfig",
     "OtelConfig",

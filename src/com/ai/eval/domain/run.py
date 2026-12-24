@@ -51,7 +51,7 @@ class RunSummary(BaseModel):
     duration_s: float = 0.0
 
 
-class RunRecord(BaseModel):
+class EvaluationRun(BaseModel):
     """A persisted evaluation run."""
 
     id: str
@@ -68,3 +68,7 @@ class RunRecord(BaseModel):
     def duration_s(self) -> float:
         end = self.finished_at if self.finished_at is not None else time.time()
         return max(0.0, end - self.started_at)
+
+
+# Temporary compatibility alias (removed in the contract ticket).
+RunRecord = EvaluationRun

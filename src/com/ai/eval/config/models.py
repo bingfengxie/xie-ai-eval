@@ -1,10 +1,17 @@
-"""Pydantic schema for a complete, reproducible evaluation task."""
+"""Pydantic schema for a complete, reproducible evaluation suite."""
 
 from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 
 class _StrictModel(BaseModel):
@@ -29,7 +36,22 @@ class BudgetConfig(_StrictModel):
     max_tokens: int | None = Field(default=None, ge=0)
     max_cost_usd: float | None = Field(default=None, ge=0)
     max_seconds: float | None = Field(default=None, ge=0)
-    per_sample_timeout_s: float = Field(default=120.0, gt=0)
+    per_trial_timeout_s: float = Field(
+        default=120.0,
+        gt=0,
+        validation_alias=AliasChoices(
+            "per_trial_timeout_s", "per_sample_timeout_s"
+        ),
+    )
+
+    @property
+    def per_sample_timeout_s(self) -> float:
+        """Deprecated alias kept for temporary compatibility."""
+        return self.per_trial_timeout_s
+
+    @per_sample_timeout_s.setter
+    def per_sample_timeout_s(self, value: float) -> None:
+        self.per_trial_timeout_s = value
 
 
 class RetryConfig(_StrictModel):
@@ -164,8 +186,8 @@ class HttpConfig(_StrictModel):
     options: dict[str, Any] = Field(default_factory=dict)
 
 
-class TargetConfig(_StrictModel):
-    """Description of the Agent under test.
+class AgentHarnessConfig(_StrictModel):
+    """Description of the Agent harness under test.
 
     ``type`` selects the access pattern.  Exactly one of ``otel`` / ``http``
     must be supplied matching that type.
@@ -178,7 +200,7 @@ class TargetConfig(_StrictModel):
     options: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def _exactly_one_access_pattern(self) -> TargetConfig:
+    def _exactly_one_access_pattern(self) -> AgentHarnessConfig:
         if self.type == "otel" and self.otel is None:
             # Allow options-only for programmatic use; YAML users must set otel:
             pass
@@ -196,7 +218,7 @@ class TargetConfig(_StrictModel):
         return opts
 
 
-class EvaluatorConfig(_StrictModel):
+class GraderConfig(_StrictModel):
     type: str
     name: str | None = None
     weight: float = Field(default=1.0, gt=0)
@@ -221,14 +243,19 @@ class AlertingConfig(_StrictModel):
         return value
 
 
-class TaskConfig(_StrictModel):
-    """A complete, reproducible evaluation task."""
+class EvaluationSuiteConfig(_StrictModel):
+    """A complete, reproducible evaluation suite."""
 
     name: str
     description: str = ""
     dataset: DatasetConfig
-    target: TargetConfig
-    evaluators: list[EvaluatorConfig] = Field(min_length=1)
+    agent_harness: AgentHarnessConfig = Field(
+        validation_alias=AliasChoices("agent_harness", "target")
+    )
+    graders: list[GraderConfig] = Field(
+        min_length=1,
+        validation_alias=AliasChoices("graders", "evaluators"),
+    )
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
     retries: RetryConfig = Field(default_factory=RetryConfig)
     concurrency: ConcurrencyConfig = Field(default_factory=ConcurrencyConfig)
@@ -238,10 +265,28 @@ class TaskConfig(_StrictModel):
     tags: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
+    @property
+    def evaluators(self) -> list[GraderConfig]:
+        """Deprecated alias kept for temporary compatibility."""
+        return self.graders
+
+    @evaluators.setter
+    def evaluators(self, value: list[GraderConfig]) -> None:
+        self.graders = value
+
+    @property
+    def target(self) -> AgentHarnessConfig:
+        """Deprecated alias kept for temporary compatibility."""
+        return self.agent_harness
+
+    @target.setter
+    def target(self, value: AgentHarnessConfig) -> None:
+        self.agent_harness = value
+
     @model_validator(mode="after")
-    def _unique_evaluator_names(self) -> TaskConfig:
+    def _unique_evaluator_names(self) -> EvaluationSuiteConfig:
         seen: set[str] = set()
-        for config in self.evaluators:
+        for config in self.graders:
             name = config.name or config.type
             if name in seen:
                 raise ValueError(
@@ -250,3 +295,9 @@ class TaskConfig(_StrictModel):
                 )
             seen.add(name)
         return self
+
+
+# Temporary compatibility aliases (removed in the contract ticket).
+TargetConfig = AgentHarnessConfig
+EvaluatorConfig = GraderConfig
+TaskConfig = EvaluationSuiteConfig

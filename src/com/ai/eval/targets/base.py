@@ -5,11 +5,11 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Any
 
-from ..config import TargetConfig
-from ..domain import EvalSample, TargetResult
+from ..config import AgentHarnessConfig
+from ..domain import TargetResult, Task
 
 
-class BaseTarget(ABC):
+class AgentHarness(ABC):
     """Interface for any way to run an external Agent and collect its trace.
 
     Concrete subclass:
@@ -19,7 +19,7 @@ class BaseTarget(ABC):
 
     kind = "base"
 
-    def __init__(self, config: TargetConfig) -> None:
+    def __init__(self, config: AgentHarnessConfig) -> None:
         self.config = config
         self.name = config.name or config.type
 
@@ -27,10 +27,14 @@ class BaseTarget(ABC):
         """Optionally receive the platform store (collector targets use it)."""
 
     @abstractmethod
-    async def run(self, sample: EvalSample) -> TargetResult:
-        """Run one sample and return output + full trace.
+    async def run(self, task: Task) -> TargetResult:
+        """Run one Task and return output + full transcript.
 
         Implementations should prefer returning a ``TargetResult`` with
         ``status='error'`` over raising, so the trace is preserved and the
         execution engine can apply retry policy.
         """
+
+
+# Temporary compatibility alias (removed in the contract ticket).
+BaseTarget = AgentHarness

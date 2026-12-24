@@ -1,6 +1,6 @@
 """Agent access-pattern implementations and their registry."""
 
-from .base import BaseTarget
+from .base import AgentHarness, BaseTarget
 from .registry import build_target, get_registered_types, register_target_type
 
 # Built-in implementations registered on import
@@ -11,6 +11,7 @@ register_target_type("otel", lambda cfg: OtelTarget(cfg))
 register_target_type("http", lambda cfg: HttpTarget(cfg))
 
 __all__ = [
+    "AgentHarness",
     "BaseTarget",
     "OtelTarget",
     "HttpTarget",

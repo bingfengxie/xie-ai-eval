@@ -30,7 +30,7 @@ SPAN_KINDS = {
 }
 
 
-class TraceStep(BaseModel):
+class TranscriptStep(BaseModel):
     """One step inside an Agent run. Aligns with an OpenTelemetry span."""
 
     step_id: str                                    # span_id (unique per step)
@@ -49,7 +49,7 @@ class TraceStep(BaseModel):
     attributes: dict[str, Any] = Field(default_factory=dict)
 
 
-class TargetTrace(BaseModel):
+class Transcript(BaseModel):
     """Full execution trace for one sample run of one Agent.
 
     Spans arrive either from an OpenTelemetry collector or from an HTTP Agent
@@ -61,7 +61,7 @@ class TargetTrace(BaseModel):
     sample_id: str = ""
     agent_name: str = ""
     trace_id: str = ""
-    steps: list[TraceStep] = Field(default_factory=list)
+    steps: list[TranscriptStep] = Field(default_factory=list)
     final_answer: str | None = None
     raw_spans: list[dict[str, Any]] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -84,9 +84,9 @@ class TargetTrace(BaseModel):
         completion_tokens: int = 0,
         error: str | None = None,
         attributes: dict[str, Any] | None = None,
-    ) -> TraceStep:
+    ) -> TranscriptStep:
         sid = step_id or f"step-{len(self.steps)}-{id(self)}"
-        step = TraceStep(
+        step = TranscriptStep(
             step_id=sid,
             parent_step_id=parent_step_id,
             kind=kind,
@@ -103,10 +103,10 @@ class TargetTrace(BaseModel):
         self.steps.append(step)
         return step
 
-    def llm_steps(self) -> list[TraceStep]:
+    def llm_steps(self) -> list[TranscriptStep]:
         return [s for s in self.steps if s.kind == "LLM"]
 
-    def tool_steps(self) -> list[TraceStep]:
+    def tool_steps(self) -> list[TranscriptStep]:
         return [s for s in self.steps if s.kind == "TOOL"]
 
     def total_tokens(self) -> int:
@@ -128,8 +128,8 @@ class TargetTrace(BaseModel):
         run_id: str = "",
         sample_id: str = "",
         agent_name: str = "",
-    ) -> TargetTrace:
-        """Build a TargetTrace from raw OTel span dicts.
+    ) -> Transcript:
+        """Build a Transcript from raw OTel span dicts.
 
         Each span dict is expected to follow the OpenTelemetry collector's JSON
         wire format: has ``span_id``, ``parent_span_id``, ``attributes`` etc.
@@ -144,7 +144,7 @@ class TargetTrace(BaseModel):
             raw_spans=spans,
         )
 
-        # Pass 1: build TraceStep per span
+        # Pass 1: build TranscriptStep per span
         for span in spans:
             attrs: dict[str, Any] = span.get("attributes", {}) or {}
             kind = _detect_kind(attrs)
@@ -172,7 +172,7 @@ class TargetTrace(BaseModel):
                 "llm.token_count.completion",
             )
 
-            step = TraceStep(
+            step = TranscriptStep(
                 step_id=sid,
                 parent_step_id=psid or None,
                 kind=kind,
@@ -206,12 +206,12 @@ class TargetTrace(BaseModel):
         run_id: str = "",
         sample_id: str = "",
         agent_name: str = "",
-    ) -> TargetTrace:
-        """Build a TargetTrace from an HTTP Agent response (e.g. Coze, Dify).
+    ) -> Transcript:
+        """Build a Transcript from an HTTP Agent response (e.g. Coze, Dify).
 
         ``steps_path`` is a dotted / JSONPath-style key into ``response`` under
         which intermediate steps sit.  ``step_mapping`` tells us how each
-        step dict's fields map onto a TraceStep (kind, name, input, output,
+        step dict's fields map onto a TranscriptStep (kind, name, input, output,
         latency).  Both are optional — when omitted we produce a single step.
         """
         trace = cls(
@@ -223,7 +223,7 @@ class TargetTrace(BaseModel):
         )
 
         sid_root = f"http-root-{trace_id[:8]}"
-        root_step = TraceStep(
+        root_step = TranscriptStep(
             step_id=sid_root,
             parent_step_id=None,
             kind="AGENT",
@@ -242,7 +242,7 @@ class TargetTrace(BaseModel):
                         continue
                     sid = f"step-{idx}-{trace_id[:8]}"
                     kind = _jsonpath_get(raw, step_mapping.get("step_type_path", "$.type"))
-                    step = TraceStep(
+                    step = TranscriptStep(
                         step_id=sid,
                         parent_step_id=sid_root,
                         kind=str(kind).upper() if kind else "TOOL",
@@ -256,6 +256,10 @@ class TargetTrace(BaseModel):
         trace.final_answer = final_answer
         return trace
 
+
+# Temporary compatibility aliases (removed in the contract ticket).
+TraceStep = TranscriptStep
+TargetTrace = Transcript
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -354,7 +358,7 @@ def _pick_output(attrs: dict[str, Any]) -> Any:
     return None
 
 
-def _derive_final_answer(steps: list[TraceStep]) -> str | None:
+def _derive_final_answer(steps: list[TranscriptStep]) -> str | None:
     """Pick the agent's final textual answer from the last LLM / AGENT / CHAIN step."""
 
     for kinds in (("LLM",), ("AGENT",), ("CHAIN",)):
@@ -483,7 +487,7 @@ class TargetResult(BaseModel):
 
     sample_id: str
     output: str = ""
-    trace: TargetTrace = Field(default_factory=TargetTrace)
+    trace: Transcript = Field(default_factory=Transcript)
     status: SampleStatus = "success"
     error: str | None = None
     attempts: int = 1
