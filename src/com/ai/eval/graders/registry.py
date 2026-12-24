@@ -11,9 +11,11 @@ from .rules import (
     ExactMatchGrader,
     JSONSchemaGrader,
     NumericGrader,
+    OutcomeGrader,
     RegexGrader,
     RetrievalHitGrader,
     ToolCallGrader,
+    TranscriptGrader,
 )
 
 GRADER_TYPES: dict[str, type[BaseGrader]] = {
@@ -24,6 +26,8 @@ GRADER_TYPES: dict[str, type[BaseGrader]] = {
     "tool_call": ToolCallGrader,
     "retrieval_hit": RetrievalHitGrader,
     "numeric": NumericGrader,
+    "outcome": OutcomeGrader,
+    "transcript": TranscriptGrader,
     "llm_judge": LLMJudgeGrader,
 }
 

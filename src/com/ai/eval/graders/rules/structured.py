@@ -13,7 +13,7 @@ from ...config import GraderConfig
 from ...domain import GraderResult
 from ...errors import ConfigError, GraderError
 from ..base import BaseGrader, EvalContext
-from ..utils import extract_json
+from ..utils import extract_json, json_equal
 
 _NUMBER_RE = re.compile(r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+\-]?\d+)?")
 
@@ -42,11 +42,7 @@ def _value_matches(expected: Any, actual: Any) -> bool:
             _value_matches(item, actual_item)
             for item, actual_item in zip(expected, actual)
         )
-    if isinstance(expected, bool) or isinstance(actual, bool):
-        return expected == actual
-    if isinstance(expected, (int, float)) and isinstance(actual, (int, float)):
-        return float(expected) == float(actual)
-    return expected == actual
+    return json_equal(expected, actual)
 
 
 

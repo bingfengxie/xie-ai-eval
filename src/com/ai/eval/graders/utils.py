@@ -81,3 +81,22 @@ def extract_json(text: str) -> Any:
                     except json.JSONDecodeError:
                         break
     raise GraderError(f"no parseable JSON found in output: {stripped[:200]!r}")
+
+
+def json_equal(left: Any, right: Any) -> bool:
+    """Compare JSON values without treating ``True`` as ``1``."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return isinstance(left, bool) and isinstance(right, bool) and left is right
+    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+        return left == right
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(
+            json_equal(left[key], right[key]) for key in left
+        )
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            json_equal(a, b) for a, b in zip(left, right)
+        )
+    if type(left) is not type(right):
+        return False
+    return left == right

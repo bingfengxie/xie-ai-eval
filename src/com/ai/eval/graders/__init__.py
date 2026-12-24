@@ -8,9 +8,11 @@ from .rules import (
     ExactMatchGrader,
     JSONSchemaGrader,
     NumericGrader,
+    OutcomeGrader,
     RegexGrader,
     RetrievalHitGrader,
     ToolCallGrader,
+    TranscriptGrader,
 )
 from .utils import extract_json, normalize_text
 
@@ -23,9 +25,11 @@ __all__ = [
     "JSONSchemaGrader",
     "LLMJudgeGrader",
     "NumericGrader",
+    "OutcomeGrader",
     "RegexGrader",
     "RetrievalHitGrader",
     "ToolCallGrader",
+    "TranscriptGrader",
     "create_grader",
     "create_graders",
     "extract_json",

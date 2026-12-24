@@ -132,6 +132,7 @@ def make_context(
     trace: Transcript | None = None,
     status: str = "success",
     error: str | None = None,
+    outcome: dict[str, Any] | None = None,
 ) -> EvalContext:
     cfg = config or GraderConfig(type="contains")
     task = Task(
@@ -147,4 +148,6 @@ def make_context(
         status=status,  # type: ignore[arg-type]
         error=error,
     )
-    return EvalContext(task=task, result=result, config=cfg)
+    return EvalContext(
+        task=task, result=result, config=cfg, outcome=outcome or {}
+    )

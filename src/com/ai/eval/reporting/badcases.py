@@ -36,6 +36,7 @@ def export_badcases(
             "context": trial.task.context,
             "metadata": trial.task.metadata,
             "output": trial.agent_harness.output,
+            "outcome": trial.outcome,
             "status": trial.agent_harness.status,
             "error": trial.agent_harness.error,
             "passed": trial.passed,
