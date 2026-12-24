@@ -124,3 +124,10 @@ def visible_pass_metrics(run: EvaluationRun, summary) -> list:
             )
         return sorted(selected, key=lambda item: item.k)
     return metrics
+
+
+def unvalidated_task_ids(results: list[TrialResult]) -> list[str]:
+    """Task ids without a reference solution (not validated during a run)."""
+    return sorted(
+        {trial.task_id for trial in results if trial.task.reference_solution is None}
+    )

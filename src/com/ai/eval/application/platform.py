@@ -8,14 +8,13 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..agent_harness import build_agent_harness
+from ..agent_harness.otel_harness import result_from_trace
 from ..config import EvaluationSuiteConfig, redact_config
 from ..datasets import dataset_fingerprint, load_dataset
-from ..domain import HitlInfo, EvaluationRun, TrialResult
+from ..domain import EvaluationRun, HitlInfo, TrialResult
 from ..environments import build_environment
 from ..errors import EvalError
-from ..graders import create_graders
-from ..graders.resolution import graders_for_task
-from ..graders.scoring import compute_task_score
 from ..execution import (
     ExecutionEngine,
     PriorityScheduler,
@@ -23,6 +22,9 @@ from ..execution import (
     ScheduledJob,
     evaluate_metrics,
 )
+from ..graders import create_graders
+from ..graders.resolution import graders_for_task
+from ..graders.scoring import compute_task_score
 from ..hitl import (
     aggregate_hitl_state,
     build_hitl_chain,
@@ -54,11 +56,11 @@ from ..reporting import (
     export_badcases as build_badcases,
 )
 from ..storage import PostgresStore, RunStore, resolve_dsn
-from ..agent_harness import build_agent_harness
-from ..agent_harness.otel_harness import result_from_trace
+from . import validation
 from .notifications import WebhookSender, default_webhook_sender, notify_webhook
 from .outcome import RunOutcome
 from .run_ids import generate_run_id
+from .validation import SuiteValidationOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +86,15 @@ class EvalPlatform:
 
     def __exit__(self, *args: object) -> None:
         self.close()
+
+    @staticmethod
+    async def validate_suite(
+        config: EvaluationSuiteConfig,
+        *,
+        require_all: bool = False,
+    ) -> SuiteValidationOutcome:
+        """Validate a suite against reference solutions without a store or Agent."""
+        return await validation.validate_suite(config, require_all=require_all)
 
     async def run_task(
         self,

@@ -27,6 +27,7 @@ class DatasetConfig(_StrictModel):
     expected_field: str = "expected"
     context_field: str = "context"
     metadata_field: str = "metadata"
+    reference_solution_field: str = "reference_solution"
     encoding: str = "utf-8"
 
 

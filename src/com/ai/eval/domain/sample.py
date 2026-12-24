@@ -15,3 +15,4 @@ class Task(BaseModel):
     expected: Any | None = None
     context: Any | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    reference_solution: dict[str, Any] | None = None

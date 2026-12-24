@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from datetime import datetime
 
-from ..application import RunOutcome
+from ..application import RunOutcome, SuiteValidationOutcome
 from ..domain import TrialResult
 
 
@@ -98,3 +98,35 @@ def print_outcome(outcome: RunOutcome) -> None:
             print(f"ALERT:     {alert.message}", file=sys.stderr)
     for name, path in outcome.artifacts.items():
         print(f"{name}: {path}")
+
+
+def print_validation_outcome(outcome: SuiteValidationOutcome) -> None:
+    print(f"Suite:     {outcome.suite}")
+    for task in outcome.tasks:
+        if task.status == "skipped":
+            print(f"Task {task.task_id}: SKIPPED ({task.error})")
+            continue
+        print(f"Task {task.task_id}: {task.status.upper()}")
+        if task.error:
+            print(f"  Error: {task.error}")
+        for metric in task.metrics:
+            verdict = "PASS" if metric.passed else "FAIL"
+            print(
+                f"  Grader {metric.metric} ({metric.grader}): {verdict} "
+                f"score={metric.score:.4f} reason={metric.reason}"
+            )
+            for assertion in metric.assertions:
+                assertion_verdict = "PASS" if assertion.passed else "FAIL"
+                print(
+                    f"    {assertion_verdict} {assertion.name} "
+                    f"score={assertion.score:.4f} reason={assertion.reason}"
+                )
+    if outcome.missing_required:
+        print(
+            f"Validation failed: {outcome.skipped_count} task(s) missing "
+            "reference_solution (--require-all)"
+        )
+    print(
+        f"Summary: {outcome.passed_count} passed, {outcome.failed_count} failed, "
+        f"{outcome.skipped_count} skipped"
+    )

@@ -11,6 +11,7 @@ from .formatting import (
     score,
     trace_lines,
     truncate_text,
+    unvalidated_task_ids,
     visible_pass_metrics,
 )
 
@@ -49,6 +50,19 @@ def render_markdown(run: EvaluationRun, results: list[TrialResult]) -> str:
         lines.append("")
         for alert in summary.alerts:
             lines.append(f"- **{alert.level.upper()}** - {alert.message}")
+        lines.append("")
+
+    unvalidated = unvalidated_task_ids(results)
+    if unvalidated:
+        lines.append(f"## Unvalidated tasks ({len(unvalidated)})")
+        lines.append("")
+        lines.append(
+            "_Normal runs do not execute reference solutions; these tasks have "
+            "no `reference_solution`._"
+        )
+        lines.append("")
+        for task_id in unvalidated:
+            lines.append(f"- `{task_id}`")
         lines.append("")
 
     lines.append("## Metrics")

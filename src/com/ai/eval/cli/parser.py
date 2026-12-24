@@ -11,6 +11,7 @@ from .commands.otel import cmd_otlp_server, cmd_show_trace, cmd_traces
 from .commands.reconcile import cmd_reconcile
 from .commands.reports import cmd_badcases, cmd_report
 from .commands.run import cmd_run
+from .commands.validate import cmd_validate_suite
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -65,6 +66,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--json", action="store_true", help="print machine-readable JSON")
     run.set_defaults(func=cmd_run)
+
+    validate = subparsers.add_parser(
+        "validate-suite",
+        help="validate a suite against Task reference solutions without running an Agent",
+    )
+    validate.add_argument(
+        "-c",
+        "--config",
+        required=True,
+        help="suite config path",
+    )
+    validate.add_argument(
+        "--require-all",
+        action="store_true",
+        help="exit 1 if any Task has no reference_solution",
+    )
+    validate.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    validate.set_defaults(func=cmd_validate_suite)
 
     compare = subparsers.add_parser(
         "compare", help="compare a baseline and a candidate run"

@@ -47,6 +47,26 @@ def aggregate_assertions(
     raise ValueError(f"unknown assertion_mode {mode!r}")
 
 
+def compute_weighted_score(
+    metrics: Sequence[GraderResult],
+    graders: Sequence[GraderConfig],
+) -> float:
+    """Combine Grader scores by configured weight (unused graders ignored)."""
+    by_name = {metric.metric: metric for metric in metrics}
+    weighted_pairs: list[tuple[float, float]] = []
+    for grader in graders:
+        name = grader.name or grader.type
+        metric = by_name.get(name)
+        if metric is not None and grader.weight > 0:
+            weighted_pairs.append((float(grader.weight), _clamp(metric.score)))
+    total_weight = sum(weight for weight, _ in weighted_pairs)
+    if total_weight <= 0:
+        return 0.0
+    return (
+        sum(weight * score for weight, score in weighted_pairs) / total_weight
+    )
+
+
 def compute_task_score(
     metrics: Sequence[GraderResult],
     graders: Sequence[GraderConfig],
@@ -54,23 +74,13 @@ def compute_task_score(
 ) -> tuple[bool, float]:
     """Compute Task pass verdict and weighted score from Grader results."""
     by_name = {metric.metric: metric for metric in metrics}
-    weighted_pairs: list[tuple[float, float]] = []
     required_passed = True
-
     for grader in graders:
         name = grader.name or grader.type
         metric = by_name.get(name)
         if grader.required and (metric is None or not metric.passed):
             required_passed = False
-        if metric is not None and grader.weight > 0:
-            weighted_pairs.append((float(grader.weight), _clamp(metric.score)))
-
-    total_weight = sum(weight for weight, _ in weighted_pairs)
-    weighted_score = (
-        sum(weight * score for weight, score in weighted_pairs) / total_weight
-        if total_weight > 0
-        else 0.0
-    )
+    weighted_score = compute_weighted_score(metrics, graders)
 
     mode = scoring.mode
     if mode == "binary":

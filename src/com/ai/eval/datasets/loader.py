@@ -91,12 +91,20 @@ def _to_task(row: Any, index: int, cfg: DatasetConfig, path: Path) -> Task:
             f"got {type(metadata).__name__}"
         )
 
+    reference_solution = row.get(cfg.reference_solution_field)
+    if reference_solution is not None and not isinstance(reference_solution, dict):
+        raise DatasetError(
+            f"{path}: row {index + 1} reference_solution must be an object, "
+            f"got {type(reference_solution).__name__}"
+        )
+
     return Task(
         id=str(trial_id),
         input=str(input_value),
         expected=row.get(cfg.expected_field),
         context=row.get(cfg.context_field),
         metadata=metadata,
+        reference_solution=reference_solution,
     )
 
 

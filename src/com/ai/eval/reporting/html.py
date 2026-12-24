@@ -16,6 +16,7 @@ from .formatting import (
     score,
     trace_lines,
     truncate_text,
+    unvalidated_task_ids,
     visible_pass_metrics,
 )
 
@@ -79,6 +80,20 @@ def render_html(run: EvaluationRun, results: list[TrialResult]) -> str:
         alert_html = "<h2>Alerts</h2>" + "".join(
             f'<div class="alert"><strong>{html_escape(alert.level.upper())}</strong> - {html_escape(alert.message)}</div>'
             for alert in summary.alerts
+        )
+
+    unvalidated = unvalidated_task_ids(results)
+    unvalidated_html = ""
+    if unvalidated:
+        items = "".join(
+            f"<li><code>{html_escape(task_id)}</code></li>"
+            for task_id in unvalidated
+        )
+        unvalidated_html = (
+            f"<h2>Unvalidated tasks ({len(unvalidated)})</h2>"
+            '<p class="muted">Normal runs do not execute reference solutions; '
+            "these tasks have no <code>reference_solution</code>.</p>"
+            f"<ul>{items}</ul>"
         )
 
     metric_rows = "".join(
@@ -206,6 +221,7 @@ def render_html(run: EvaluationRun, results: list[TrialResult]) -> str:
  · duration {summary.duration_s:.2f}s</div>
 <div class="cards">{card_html}</div>
 {alert_html}
+{unvalidated_html}
 <h2>Metrics</h2>
 <table><thead><tr><th>Metric</th><th>Grader</th><th>Required</th><th>Trials</th>
 <th>Passed</th><th>Pass rate</th><th>Mean score</th><th>Assertions</th></tr></thead>
