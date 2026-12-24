@@ -47,3 +47,19 @@ _Avoid_: Scaffold, agent framework, target
 **Evaluation suite**:
 A collection of Tasks sharing a broad goal that measures specific capabilities or behaviors.
 _Avoid_: TaskConfig, dataset, benchmark
+
+**Capability eval**:
+An Evaluation suite asking what an Agent harness can do well; it is expected to start at a low pass rate and improve over time.
+_Avoid_: Quality eval, benchmark
+
+**Regression eval**:
+An Evaluation suite asking whether the Agent harness still handles everything it used to; it is expected to pass at or near 100%.
+_Avoid_: Smoke test, regression test
+
+**pass@k**:
+The probability that at least one of k Trials of a Task succeeds, averaged across Tasks.
+_Avoid_: Success rate
+
+**pass^k**:
+The probability that all k Trials of a Task succeed, averaged across Tasks.
+_Avoid_: Reliability score
