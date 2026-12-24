@@ -77,6 +77,3 @@ def delta_text(value: float | None, *, percent: bool = False) -> str:
     if value is None:
         return "-"
     return f"{value:+.2%}" if percent else f"{value:+.4f}"
-
-# Temporary compatibility alias (removed in the contract ticket).
-sample_mean_score = trial_mean_score

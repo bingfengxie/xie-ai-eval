@@ -120,8 +120,3 @@ def load_suite_config_from_dict(
     if base_dir is not None:
         config = _resolve_paths(config, Path(base_dir).resolve())
     return config
-
-
-# Temporary compatibility aliases (removed in the contract ticket).
-load_task_config = load_suite_config
-load_task_config_from_dict = load_suite_config_from_dict

@@ -49,9 +49,3 @@ def create_grader(config: GraderConfig) -> BaseGrader:
 
 def create_graders(configs: list[GraderConfig]) -> list[BaseGrader]:
     return [create_grader(config) for config in configs]
-
-
-# Temporary compatibility aliases (removed in the contract ticket).
-EVALUATOR_TYPES = GRADER_TYPES
-create_evaluator = create_grader
-create_evaluators = create_graders

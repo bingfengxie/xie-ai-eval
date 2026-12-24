@@ -33,8 +33,3 @@ class BudgetExceeded(EvalError):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
-
-
-# Temporary compatibility aliases (removed in the contract ticket).
-TargetError = AgentHarnessError
-EvaluatorError = GraderError

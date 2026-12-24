@@ -44,15 +44,6 @@ class BudgetConfig(_StrictModel):
         ),
     )
 
-    @property
-    def per_sample_timeout_s(self) -> float:
-        """Deprecated alias kept for temporary compatibility."""
-        return self.per_trial_timeout_s
-
-    @per_sample_timeout_s.setter
-    def per_sample_timeout_s(self, value: float) -> None:
-        self.per_trial_timeout_s = value
-
 
 class RetryConfig(_StrictModel):
     max_attempts: int = Field(default=2, ge=1, le=10)
@@ -265,24 +256,6 @@ class EvaluationSuiteConfig(_StrictModel):
     tags: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
-    @property
-    def evaluators(self) -> list[GraderConfig]:
-        """Deprecated alias kept for temporary compatibility."""
-        return self.graders
-
-    @evaluators.setter
-    def evaluators(self, value: list[GraderConfig]) -> None:
-        self.graders = value
-
-    @property
-    def target(self) -> AgentHarnessConfig:
-        """Deprecated alias kept for temporary compatibility."""
-        return self.agent_harness
-
-    @target.setter
-    def target(self, value: AgentHarnessConfig) -> None:
-        self.agent_harness = value
-
     @model_validator(mode="after")
     def _unique_grader_names(self) -> EvaluationSuiteConfig:
         seen: set[str] = set()
@@ -295,9 +268,3 @@ class EvaluationSuiteConfig(_StrictModel):
                 )
             seen.add(name)
         return self
-
-
-# Temporary compatibility aliases (removed in the contract ticket).
-TargetConfig = AgentHarnessConfig
-EvaluatorConfig = GraderConfig
-TaskConfig = EvaluationSuiteConfig

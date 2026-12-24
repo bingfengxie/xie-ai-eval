@@ -257,9 +257,6 @@ class Transcript(BaseModel):
         return trace
 
 
-# Temporary compatibility aliases (removed in the contract ticket).
-TraceStep = TranscriptStep
-TargetTrace = Transcript
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -503,6 +500,3 @@ class AgentRunResult(BaseModel):
     @property
     def succeeded(self) -> bool:
         return self.status == "success"
-
-# Temporary compatibility alias (removed in the contract ticket).
-TargetResult = AgentRunResult

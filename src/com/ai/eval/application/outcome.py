@@ -14,10 +14,5 @@ class RunOutcome:
     artifacts: dict[str, str] = field(default_factory=dict)
 
     @property
-    def samples(self) -> list[TrialResult]:
-        """Temporary compatibility alias for ``trials``."""
-        return self.trials
-
-    @property
     def alerts(self):
         return self.run.summary.alerts if self.run.summary else []

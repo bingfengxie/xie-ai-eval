@@ -199,6 +199,3 @@ class HttpAgentHarness(AgentHarness):
             total_tokens=prompt_tokens + completion_tokens,
             cost_usd=cost_usd,
         )
-
-# Temporary compatibility aliases (removed in the contract ticket).
-HttpTarget = HttpAgentHarness

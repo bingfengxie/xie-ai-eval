@@ -65,7 +65,3 @@ class BaseGrader(ABC):
             reason=reason,
             details=details or {},
         )
-
-
-# Temporary compatibility alias (removed in the contract ticket).
-BaseEvaluator = BaseGrader

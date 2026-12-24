@@ -82,6 +82,3 @@ def render_metrics_csv(results: list[TrialResult]) -> str:
                 }
             )
     return buffer.getvalue()
-
-# Temporary compatibility alias (removed in the contract ticket).
-render_samples_csv = render_trials_csv

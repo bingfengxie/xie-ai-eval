@@ -148,6 +148,3 @@ def make_context(
         error=error,
     )
     return EvalContext(task=task, result=result, config=cfg)
-
-# Temporary compatibility alias.
-make_task_config = make_suite_config

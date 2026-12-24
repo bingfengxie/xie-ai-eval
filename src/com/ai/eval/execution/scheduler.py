@@ -120,6 +120,3 @@ class PriorityScheduler:
 
         await asyncio.gather(*(worker() for _ in range(self.workers)))
         return [outcomes[key] for key in start_order]
-
-# Temporary compatibility alias (removed in the contract ticket).
-split_samples = split_tasks

@@ -1226,6 +1226,3 @@ def result_from_trace(
 
 
 _result_from_trace = result_from_trace
-
-# Temporary compatibility aliases (removed in the contract ticket).
-OtelTarget = OtelAgentHarness

@@ -34,8 +34,3 @@ class TrialResult(BaseModel):
 
     def failed_metrics(self) -> list[GraderResult]:
         return [metric for metric in self.metrics if not metric.passed]
-
-
-# Temporary compatibility aliases (removed in the contract ticket).
-MetricResult = GraderResult
-SampleResult = TrialResult

@@ -1,13 +1,13 @@
 # xie-ai-eval
 
-一个**跨框架 AI Agent 自动化评测平台**。围绕 OpenCompass 的模块化解耦思路，把评测拆成五层：配置管理、任务调度、接入层、评测器引擎、结果与报告。
+一个**跨框架 AI Agent 自动化评测平台**。围绕 OpenCompass 的模块化解耦思路，把评测拆成五层：配置管理、任务调度、接入层、Grader引擎、结果与报告。
 
 - **两种接入模式覆盖 7 种主流框架**：OpenTelemetry（LangChain / LangGraph / DeerFlow 2 / Pi / DeepSeek Harness）和 HTTP API（Coze / Dify / 任意 Agent-as-a-Service）。新建 Agent 接入评测**仅需写 YAML 配置，零 Python 代码**。
 - **OpenInference 对齐的完整 Trace**：10 种 span kind（LLM / TOOL / AGENT / RETRIEVER / EMBEDDING / RERANKER / CHAIN / GUARDRAIL / EVALUATOR / PROMPT），每个 span 自动记录耗时、Token、成本、错误。
-- **两类评测器**：规则指标（Exact / Contains / Regex / JSON Schema / Tool Call / Retrieval Hit / Numeric）、LLM Judge 多维打分（HTTP-only）。
-- **A/B 对比**：基线 vs 候选，自动列出进步、退化、新增、移除样本，并生成 HTML 对比看板。
-- **坏 case 闭环**：一键导出可回归 JSONL，报告含失败样本与完整 Trace。
-- **成本与稳定性**：分片并发、优先级队列、重试退避、单样本超时、Token / 成本 / 墙钟预算熔断、阈值告警。
+- **两类Grader**：规则指标（Exact / Contains / Regex / JSON Schema / Tool Call / Retrieval Hit / Numeric）、LLM Judge 多维打分（HTTP-only）。
+- **A/B 对比**：基线 vs 候选，自动列出进步、退化、新增、移除Task，并生成 HTML 对比看板。
+- **坏 case 闭环**：一键导出可回归 JSONL，报告含失败Task与完整 Trace。
+- **成本与稳定性**：分片并发、优先级队列、重试退避、单Task超时、Token / 成本 / 墙钟预算熔断、阈值告警。
 - **PostgreSQL 持久化与运行日志**：runs / samples / metrics 与 OTLP trace 统一落 PostgreSQL；默认写 `logs/` 并按天滚动。
 - **本地可重复测试**：111 个测试无需 API Key，存储测试使用独立的 PostgreSQL 测试库（不可达时跳过）。
 
@@ -29,7 +29,7 @@ export XIE_EVAL_DATABASE_URL=postgresql://act:act@127.0.0.1:5432/xie_eval
 # 3. 初始化数据库与表结构（库不存在会自动创建）
 uv run xie-eval init-db
 
-# 4. 运行测试（111 passed，直接使用 xie_eval；每个用例前后清空业务表）
+# 4. 运行测试（142 passed，直接使用 xie_eval；每个用例前后清空业务表）
 uv run pytest
 
 # 5. 跑通 act-agent OTel 评测示例
@@ -48,7 +48,7 @@ uv run xie-eval run -c examples/configs/act_agent_otel.yaml
 
 平台只使用 PostgreSQL 一套存储实现，表结构与索引如下（`init-db` 自动创建）：
 
-- `runs` / `samples` / `sample_metrics`：评测运行、逐样本结果与指标。
+- `runs` / `samples` / `sample_metrics`：评测运行、逐Task结果与指标。
 - `otel_traces` / `otel_spans`：OTLP 接收到的 trace 汇总与 span 明细。
 - 索引：`idx_runs_started`、`idx_metrics_metric`、`idx_samples_passed`、
   `idx_otel_traces_received`、`idx_otel_traces_service`、`idx_otel_spans_trace`。
@@ -75,18 +75,18 @@ uv run xie-eval --dsn postgresql://user:pass@db-host:5432/xie_eval init-db
 覆盖三段关键链路：
 
 1. **接收请求**：CLI 命令、OTLP/HTTP 请求（路径、内容类型、长度、来源）。
-2. **核心处理**：数据集加载、trace 解码/关联、逐样本状态、指标、耗时、Token、成本、重试。
+2. **核心处理**：数据集加载、trace 解码/关联、逐Task状态、指标、耗时、Token、成本、重试。
 3. **最终落库**：run 开始/完成/失败落库、OTLP 批次落库的 span/trace 数量。
 
 每条日志都会带上当前业务上下文里的关键 ID：
 
 ```text
-2026-12-11 10:00:00 INFO [com.ai.eval.execution.engine]【run_id=20261211-...】 sample processed ...
-2026-12-11 10:00:01 INFO [com.ai.eval.targets.otel_target]【trace_id=abc123 run_id=20261211-...】 otlp trace correlated ...
+2026-12-11 10:00:00 INFO [com.ai.eval.execution.engine]【run_id=20261211-...】 trial processed ...
+2026-12-11 10:00:01 INFO [com.ai.eval.agent_harness.otel_harness]【trace_id=abc123 run_id=20261211-...】 otlp trace correlated ...
 ```
 
 - `run_id`：一次评测任务内所有日志都会携带。
-- `trace_id`：trace 关联成功后，该样本后续的评测/落库日志都会携带；OTLP 接收线程在单 trace 批次下也会携带。
+- `trace_id`：trace 关联成功后，该Task后续的评测/落库日志都会携带；OTLP 接收线程在单 trace 批次下也会携带。
 - 批量接收多个 trace 时，`trace_ids=[...]` 会写在日志正文里。
 
 默认写入 `logs/xie-eval.log`，按天滚动（保留 14 天）。可配置：
@@ -110,7 +110,7 @@ uv run xie-eval --dsn postgresql://user:pass@db-host:5432/xie_eval init-db
 **1. 进程内 SpanBuffer**（默认，适合嵌入同一 Python 进程）
 
 ```yaml
-target:
+agent_harness:
   type: otel
   otel:
     service_name: langgraph-weather-agent
@@ -127,7 +127,7 @@ LangChainInstrumentor().instrument()
 **2. 标准 OTLP/HTTP collector**（适合独立进程；act-agent 走这条路径）
 
 ```yaml
-target:
+agent_harness:
   type: otel
   otel:
     mode: collector
@@ -175,7 +175,7 @@ act-agent 一次会话会拆出多条 trace（HTTP、登录、prepare_context、
 ```yaml
 name: coze-researcher-bot
 dataset: { path: datasets/research.jsonl }
-target:
+agent_harness:
   type: http
   http:
     endpoint: https://api.coze.cn/v3/chat
@@ -204,7 +204,7 @@ Dify 示例：
 
 ```yaml
 name: dify-chatflow-v3
-target:
+agent_harness:
   type: http
   http:
     endpoint: https://api.dify.ai/v1/chat-messages
@@ -236,7 +236,7 @@ HITL 预览并进入 `hitl_pending`，不会当成 agent error。
 `settle_s` 只解决**连续事件**的时序问题：同一条 trace 的 span 可能被 BatchSpanProcessor
 拆成间隔约 5 秒的两批，静默 8–10 秒再认领。HITL 是**非连续事件**，不使用静默窗口等待审批。
 
-配置了 `agent_command` 时，Target 还会忽略本次 sample 启动之前接收到的 trace，避免
+配置了 `agent_command` 时，AgentHarness 还会忽略本次 Task 启动之前接收到的 trace，避免
 sample id 固定（如 `act-create-001`）时误匹配上一次运行遗留的未认领 trace。
 
 ### HITL（人工审批）
@@ -277,12 +277,12 @@ previous_trace_id | preview_trace_id | final_trace_id | inferred
 
 - `preview_trace_id`：包含 interrupt span 的那条流程 trace，永远来自实际 trace；
 - `final_trace_id`：解决该次审批的 `/resume` trace；
-- `previous_trace_id`：该 preview 在样本时间线上紧邻的前一条 trace；
+- `previous_trace_id`：该 preview 在Task时间线上紧邻的前一条 trace；
 - 同一 trace 可以同时是上一轮的 `final_trace_id` 和下一轮的
   `preview_trace_id`（resume 后再次触发写操作）；
 - 链按 trace 开始时间重建，与 OTLP 到达顺序无关；
 - 立即审批时即使先查到 `/resume` trace，链重建也会回填 preview；`reconcile`
-  同样会对已 `approved/cancelled` 但缺 preview 的样本做 backfill；
+  同样会对已 `approved/cancelled` 但缺 preview 的Task做 backfill；
 - `samples.hitl_*` 列保留聚合值（`hitl_state` / `hitl_json` 完整链 /
   首个 preview / 最后一个 final）。
 
@@ -313,10 +313,10 @@ previous_trace_id | preview_trace_id | final_trace_id | inferred
 ### 数据流
 
 ```text
-测试集 sample
+测试集 Task
   │  xie-eval run -c task.yaml
   ▼
-OtelTarget(collector)
+OtelAgentHarness(collector)
   │  ① 按需启动 OTLP receiver（或连接已启动的 4318）
   │  ② 执行 agent_command，注入 XIE_EVAL_SAMPLE_ID / INPUT / METADATA
   ▼
@@ -330,7 +330,7 @@ OTLP receiver
 PostgreSQL（otel_traces / otel_spans）
   │  ⑥ 轮询、按 sample_id 精确关联、必要时 session 兜底、claim
   ▼
-TargetTrace → Evaluators → SampleResult
+Transcript → Graders → TrialResult
   │  ⑦ 写入 runs / samples / sample_metrics
   ▼
 报告产物（output_dir）：report.md/html、metrics.csv、samples.csv、badcases.jsonl
@@ -365,17 +365,17 @@ uv run xie-eval run -c examples/configs/act_agent_live.yaml
 ```
 
 `examples/act_agent_live.yaml` 通过 `agent_command: python examples/act_agent_live_driver.py`
-驱动 act-agent：登录 → 创建会话 → 发 `/messages` → 确认 `/resume`。每个样本都会带上
+驱动 act-agent：登录 → 创建会话 → 发 `/messages` → 确认 `/resume`。每个Task都会带上
 `X-Xie-Eval-Sample-Id`，因此接收端可以用 `xie_eval.sample_id` 精确关联。
 
-> **API Key 归属**：本配置里的评测器都是规则评测器，xie-ai-eval 自身不发起 LLM 调用；
+> **API Key 归属**：本配置里的Grader都是规则Grader，xie-ai-eval 自身不发起 LLM 调用；
 > 评测期间的 LLM 请求全部由被测服务 act-agent 发起，使用 act-agent 自身的
 > `ACT_AGENT_LLM_API_KEY`（未设置时回退 shell 的 `DEEPSEEK_API_KEY`）。
-> xie-ai-eval 自身唯一会调用 LLM API 的是 `llm_judge` 评测器：默认读取
+> xie-ai-eval 自身唯一会调用 LLM API 的是 `llm_judge` Grader：默认读取
 > `XIE_EVAL_KEY`（见项目根目录 `.env`，进程环境变量优先）；如配置了
 > `params.api_key`（key 字面量、环境变量名或 `${VAR}`），则优先使用它。
 >
-> 驱动会在每个样本结束后删除自己创建的 act-agent 会话（避免触达 act-agent 每租户
+> 驱动会在每个Task结束后删除自己创建的 act-agent 会话（避免触达 act-agent 每租户
 > 50 个会话上限导致 HTTP 429）；处于 `awaiting_confirmation` 的 HITL 会话会保留
 > 供人工后续审批。调试时可设置 `ACT_AGENT_KEEP_SESSION=1` 保留会话。
 
@@ -430,7 +430,7 @@ uv run xie-eval compare <baseline_run_id> <candidate_run_id>
 # 重新生成报告
 uv run xie-eval report <run_id> --formats md,html,csv
 
-# 导出坏 case（默认只导失败样本）
+# 导出坏 case（默认只导失败Task）
 uv run xie-eval badcases <run_id> -o regression.jsonl
 
 # 查询
@@ -461,7 +461,7 @@ dataset:
   # limit: 100                       # 限制评测集大小
   # id_field / input_field / ...     # 字段名映射
 
-target:
+agent_harness:
   type: otel                         # otel | http
 
   otel:                              # type=otel 时
@@ -484,7 +484,7 @@ target:
     request_template: '{"message": "${input}"}'
     response_path: "$.answer"
 
-evaluators:
+graders:
   - type: contains
     name: answer_accuracy
     required: true
@@ -507,7 +507,7 @@ budget:
   max_tokens: 200000
   max_cost_usd: 1.0
   max_seconds: 300
-  per_sample_timeout_s: 60
+  per_trial_timeout_s: 60
 
 concurrency: { shards: 4, max_concurrency: 8 }
 retries: { max_attempts: 2, initial_backoff_s: 0.5 }
@@ -530,24 +530,24 @@ alerting:
 CLI / Python API
       │
       ▼
-EvalPlatform ──► TaskConfig / DatasetLoader
+EvalPlatform ──► EvaluationSuiteConfig / DatasetLoader
       │
       ▼
 ExecutionEngine ──► Shards ──► asyncio.Semaphore ──► Retry / Timeout / Budget
       │
       ▼
-Target（接入层）
-  ├── OtelTarget  ◄──  SpanBuffer ◄── OTel Collector / Agent 进程 instrumentation
+AgentHarness（接入层）
+  ├── OtelAgentHarness  ◄──  SpanBuffer ◄── OTel Collector / Agent 进程 instrumentation
   │       │
-  │       └── from_otel_spans() ──► TargetTrace（OpenInference 对齐）
+  │       └── from_otel_spans() ──► Transcript（OpenInference 对齐）
   │
-  └── HttpTarget  ──► httpx.AsyncClient ──► Agent HTTP API
+  └── HttpAgentHarness  ──► httpx.AsyncClient ──► Agent HTTP API
                 │
-                └── from_http_response() ──► TargetTrace
+                └── from_http_response() ──► Transcript
 
-TargetResult + TargetTrace
+AgentRunResult + Transcript
       │
-      ├──► EvaluatorEngine（规则 / LLM Judge）
+      ├──► GraderEngine（规则 / LLM Judge）
       ├──► PostgreSQLStore（runs / samples / sample_metrics）
       └──► Reporting（Markdown / HTML / CSV / Badcases / Compare / Alerts）
 ```
@@ -558,28 +558,28 @@ TargetResult + TargetTrace
 src/com/ai/eval/
 ├── __init__.py / api.py         # 版本与对外便捷 API
 ├── domain/                      # 领域模型（无外部业务依赖）
-│   ├── sample.py                # EvalSample
-│   ├── trace.py                 # TargetTrace（OpenInference 对齐） / TargetResult
-│   ├── evaluation.py            # MetricResult / SampleResult
-│   ├── run.py                   # RunRecord / RunSummary / Alert
+│   ├── sample.py                # Task
+│   ├── trace.py                 # Transcript（OpenInference 对齐） / AgentRunResult
+│   ├── evaluation.py            # GraderResult / TrialResult
+│   ├── run.py                   # EvaluationRun / RunSummary / Alert
 │   └── status.py                # 状态字面量
 ├── config/                      # 配置管理
-│   ├── models.py                # TaskConfig 及子配置（otel / http 两种接入）
+│   ├── models.py                # EvaluationSuiteConfig 及子配置（otel / http 两种接入）
 │   ├── loader.py                # YAML/JSON、环境变量、路径解析
 │   └── redaction.py             # 密钥脱敏
 ├── datasets/                    # 数据集加载与指纹
 │   ├── loader.py
 │   └── fingerprint.py
-├── targets/                     # 被测对象接入层
-│   ├── base.py                  # BaseTarget 抽象基类
-│   ├── otel_target.py           # SpanBuffer + OtelTarget
-│   ├── http_target.py           # HttpTarget（httpx + JSONPath）
-│   └── registry.py              # dict 注册 + register_target_type() API
-├── evaluators/                  # 评测器引擎
+├── agent_harness/                     # 被测对象接入层
+│   ├── base.py                  # AgentHarness 抽象基类
+│   ├── otel_harness.py           # SpanBuffer + OtelAgentHarness
+│   ├── http_harness.py           # HttpAgentHarness（httpx + JSONPath）
+│   └── registry.py              # dict 注册 + register_agent_harness_type() API
+├── graders/                  # Grader引擎
 │   ├── base.py / utils.py
 │   ├── rules/                   # text / structured 规则评测
 │   ├── judge.py                 # LLM Judge（HTTP-only，无 LangChain 依赖）
-│   └── registry.py              # 评测器注册表
+│   └── registry.py              # Grader注册表
 ├── execution/                   # 任务执行与调度
 │   ├── engine.py                # 重试/超时/预算/评测编排
 │   ├── budget.py                # Token/成本/墙钟熔断
@@ -609,9 +609,9 @@ src/com/ai/eval/
 
 ```python
 import asyncio
-from com.ai.eval.api import EvalPlatform, load_task_config
+from com.ai.eval.api import EvalPlatform, load_suite_config
 
-config = load_task_config("examples/configs/task.yaml")
+config = load_suite_config("examples/configs/task.yaml")
 
 with EvalPlatform(dsn="postgresql://act:act@127.0.0.1:5432/xie_eval") as platform:
     outcome = asyncio.run(platform.run_task(config))
@@ -624,10 +624,10 @@ with EvalPlatform(dsn="postgresql://act:act@127.0.0.1:5432/xie_eval") as platfor
 ## 测试
 
 ```bash
-uv run pytest          # 111 passed（使用本机 PostgreSQL 测试库；不可用时自动跳过）
+uv run pytest          # 142 passed（使用本机 PostgreSQL 测试库；不可用时自动跳过）
 ```
 
-覆盖配置校验、数据集边界、规则评测、Target 接入（Otel / HTTP）、Trace 转换、并发调度、重试/超时/预算、PostgreSQL 持久化、报告与 A/B 对比。
+覆盖配置校验、数据集边界、规则评测、AgentHarness 接入（Otel / HTTP）、Trace 转换、并发调度、重试/超时/预算、PostgreSQL 持久化、报告与 A/B 对比。
 
 ---
 

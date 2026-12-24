@@ -8,7 +8,6 @@ from .scheduler import (
     ScheduledJob,
     run_concurrently,
     split_tasks,
-    split_samples,
 )
 
 __all__ = [
@@ -21,5 +20,4 @@ __all__ = [
     "ScheduledJob",
     "run_concurrently",
     "split_tasks",
-    "split_samples",
 ]

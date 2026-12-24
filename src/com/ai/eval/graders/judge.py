@@ -254,6 +254,3 @@ class LLMJudgeGrader(BaseGrader):
             },
             passed=normalized >= self.threshold,
         )
-
-# Temporary compatibility aliases (removed in the contract ticket).
-LLMJudgeEvaluator = LLMJudgeGrader

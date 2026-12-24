@@ -1,7 +1,7 @@
 name: act-agent-activity-create
 description: >
   Evaluate act-agent on the "create activity 中秋节16 with 2 product activities"
-  task. Traces arrive as standard OTLP/HTTP and are correlated to the sample.
+  task. Traces arrive as standard OTLP/HTTP and are correlated to the task.
 
 dataset:
   path: ../datasets/act_agent_activity.jsonl

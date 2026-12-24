@@ -387,9 +387,6 @@ class PostgresStore:
             )
         return results
 
-    # Temporary compatibility alias (removed in the contract ticket).
-    get_sample_results = get_trial_results
-
     def delete_run(self, run_id: str) -> bool:
         try:
             with self._lock, self._conn.transaction():

@@ -68,7 +68,3 @@ class EvaluationRun(BaseModel):
     def duration_s(self) -> float:
         end = self.finished_at if self.finished_at is not None else time.time()
         return max(0.0, end - self.started_at)
-
-
-# Temporary compatibility alias (removed in the contract ticket).
-RunRecord = EvaluationRun

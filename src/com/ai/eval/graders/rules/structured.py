@@ -301,9 +301,3 @@ class NumericGrader(BaseGrader):
             },
             passed=passed,
         )
-
-# Temporary compatibility aliases (removed in the contract ticket).
-JSONSchemaEvaluator = JSONSchemaGrader
-ToolCallEvaluator = ToolCallGrader
-RetrievalHitEvaluator = RetrievalHitGrader
-NumericEvaluator = NumericGrader

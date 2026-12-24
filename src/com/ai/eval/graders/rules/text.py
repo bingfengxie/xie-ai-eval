@@ -151,8 +151,3 @@ class RegexGrader(BaseGrader):
             },
             passed=bool(match),
         )
-
-# Temporary compatibility aliases (removed in the contract ticket).
-ExactMatchEvaluator = ExactMatchGrader
-ContainsEvaluator = ContainsGrader
-RegexEvaluator = RegexGrader

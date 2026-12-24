@@ -61,10 +61,3 @@ def build_agent_harness(
         if callable(attach):
             attach(store)
     return agent_harness
-
-
-# Temporary compatibility aliases (removed in the contract ticket).
-build_target = build_agent_harness
-register_target_type = register_agent_harness_type
-get_registered_types = get_registered_agent_harness_types
-TARGET_TYPES = _AGENT_HARNESS_TYPES

@@ -34,7 +34,3 @@ class AgentHarness(ABC):
         ``status='error'`` over raising, so the trace is preserved and the
         execution engine can apply retry policy.
         """
-
-
-# Temporary compatibility alias (removed in the contract ticket).
-BaseTarget = AgentHarness
