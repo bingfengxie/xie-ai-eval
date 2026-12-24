@@ -15,6 +15,7 @@ from .models import (
     OtelConfig,
     OtelCorrelationConfig,
     OtelReceiverConfig,
+    ReportConfig,
     RetryConfig,
     ScoringConfig,
 )
@@ -34,6 +35,7 @@ __all__ = [
     "OtelConfig",
     "OtelCorrelationConfig",
     "OtelReceiverConfig",
+    "ReportConfig",
     "RetryConfig",
     "ScoringConfig",
     "load_suite_config",

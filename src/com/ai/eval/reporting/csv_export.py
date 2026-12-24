@@ -12,9 +12,12 @@ from ..domain import TrialResult
 def render_trials_csv(results: list[TrialResult]) -> str:
     buffer = io.StringIO()
     fieldnames = [
-        "sample_id",
+        "task_id",
+        "trial_index",
+        "trial_id",
         "status",
         "passed",
+        "score",
         "attempts",
         "latency_ms",
         "total_tokens",
@@ -34,9 +37,12 @@ def render_trials_csv(results: list[TrialResult]) -> str:
         )
         writer.writerow(
             {
-                "sample_id": trial.task.id,
+                "task_id": trial.task_id,
+                "trial_index": trial.trial_index,
+                "trial_id": trial.trial_id,
                 "status": trial.agent_harness.status,
                 "passed": "yes" if trial.passed else "no",
+                "score": f"{trial.score:.6f}",
                 "attempts": trial.agent_harness.attempts,
                 "latency_ms": f"{trial.agent_harness.latency_ms:.2f}",
                 "total_tokens": trial.agent_harness.total_tokens,
@@ -56,7 +62,9 @@ def render_trials_csv(results: list[TrialResult]) -> str:
 def render_metrics_csv(results: list[TrialResult]) -> str:
     buffer = io.StringIO()
     fieldnames = [
-        "sample_id",
+        "task_id",
+        "trial_index",
+        "trial_id",
         "metric",
         "grader",
         "score",
@@ -73,7 +81,9 @@ def render_metrics_csv(results: list[TrialResult]) -> str:
         for metric in trial.metrics:
             writer.writerow(
                 {
-                    "sample_id": trial.task.id,
+                    "task_id": trial.task_id,
+                    "trial_index": trial.trial_index,
+                    "trial_id": trial.trial_id,
                     "metric": metric.metric,
                     "grader": metric.grader,
                     "score": f"{metric.score:.6f}",

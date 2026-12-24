@@ -8,9 +8,9 @@ Sub-modules are grouped by meaning:
 - ``status``     : lifecycle literals
 """
 
-from .evaluation import AssertionResult, GraderResult, TrialResult
+from .evaluation import AssertionResult, GraderResult, TrialResult, make_trial_id
 from .hitl import HitlInfo, HitlState
-from .run import Alert, EvaluationRun, MetricSummary, RunSummary
+from .run import Alert, EvaluationRun, MetricSummary, PassMetricSummary, RunSummary
 from .sample import Task
 from .status import RunStatus, SampleStatus
 from .trace import AgentRunResult, Transcript, TranscriptStep
@@ -24,6 +24,7 @@ __all__ = [
     "HitlInfo",
     "HitlState",
     "MetricSummary",
+    "PassMetricSummary",
     "RunStatus",
     "RunSummary",
     "SampleStatus",
@@ -31,4 +32,5 @@ __all__ = [
     "Transcript",
     "TranscriptStep",
     "TrialResult",
+    "make_trial_id",
 ]

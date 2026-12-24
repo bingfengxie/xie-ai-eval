@@ -181,38 +181,43 @@ class PostgresStore:
                     ),
                 )
                 self._conn.execute(
-                    "DELETE FROM sample_metrics WHERE run_id = %s", (run.id,)
+                    "DELETE FROM trial_graders WHERE run_id = %s", (run.id,)
                 )
-                self._conn.execute("DELETE FROM samples WHERE run_id = %s", (run.id,))
+                self._conn.execute(
+                    "DELETE FROM trial_hitl WHERE run_id = %s", (run.id,)
+                )
+                self._conn.execute("DELETE FROM trials WHERE run_id = %s", (run.id,))
 
                 for position, trial_result in enumerate(trial_list):
-                    target = trial_result.agent_harness
-                    chain = list(target.hitl_chain or [])
-                    if not chain and target.hitl is not None:
-                        chain = [target.hitl]
+                    agent_run = trial_result.agent_harness
+                    chain = list(agent_run.hitl_chain or [])
+                    if not chain and agent_run.hitl is not None:
+                        chain = [agent_run.hitl]
                     self._conn.execute(
                         """
-                        INSERT INTO samples
-                            (run_id, sample_id, position, status, passed, score,
-                             sample_json, target_json, latency_ms, tokens, cost_usd,
-                             error, hitl_state, hitl_json, preview_trace_id,
-                             final_trace_id)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                                %s, %s, %s, %s, %s)
+                        INSERT INTO trials
+                            (run_id, task_id, trial_index, trial_id, position,
+                             status, passed, score, task_json, agent_run_json,
+                             latency_ms, tokens, cost_usd, error, hitl_state,
+                             hitl_json, preview_trace_id, final_trace_id)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                                %s, %s, %s, %s, %s, %s, %s, %s)
                         """,
                         (
                             run.id,
-                            trial_result.task.id,
+                            trial_result.task_id,
+                            trial_result.trial_index,
+                            trial_result.trial_id,
                             position,
-                            target.status,
+                            agent_run.status,
                             trial_result.passed,
                             trial_result.score,
                             self._dump(trial_result.task),
-                            self._dump(target),
-                            target.latency_ms,
-                            target.total_tokens,
-                            target.cost_usd,
-                            target.error,
+                            self._dump(agent_run),
+                            agent_run.latency_ms,
+                            agent_run.total_tokens,
+                            agent_run.cost_usd,
+                            agent_run.error,
                             aggregate_hitl_state(chain),
                             (
                                 json.dumps(
@@ -226,28 +231,25 @@ class PostgresStore:
                                 else None
                             ),
                             chain[0].preview_trace_id if chain else None,
-                            (
-                                chain[-1].final_trace_id
-                                if chain
-                                else None
-                            ),
+                            chain[-1].final_trace_id if chain else None,
                         ),
                     )
                     for interaction in chain:
                         self._conn.execute(
                             """
-                            INSERT INTO sample_hitl
-                                (run_id, sample_id, seq, state, action,
+                            INSERT INTO trial_hitl
+                                (run_id, task_id, trial_index, seq, state, action,
                                  tool_calls_json, confirm_prompt,
                                  previous_trace_id, preview_trace_id,
                                  final_trace_id, interrupt_ids_json,
                                  requested_at, decided_at, reason, inferred)
                             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                                    %s, %s, %s, %s)
+                                    %s, %s, %s, %s, %s)
                             """,
                             (
                                 run.id,
-                                trial_result.task.id,
+                                trial_result.task_id,
+                                trial_result.trial_index,
                                 interaction.seq,
                                 interaction.state,
                                 interaction.action,
@@ -273,14 +275,16 @@ class PostgresStore:
                     for metric_position, metric in enumerate(trial_result.metrics):
                         self._conn.execute(
                             """
-                            INSERT INTO sample_metrics
-                                (run_id, sample_id, position, evaluator, metric,
-                                 score, passed, reason, assertions_json, details_json)
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            INSERT INTO trial_graders
+                                (run_id, task_id, trial_index, position, grader,
+                                 metric, score, passed, reason, assertions_json,
+                                 details_json)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                             """,
                             (
                                 run.id,
-                                trial_result.task.id,
+                                trial_result.task_id,
+                                trial_result.trial_index,
                                 metric_position,
                                 metric.grader,
                                 metric.metric,
@@ -330,27 +334,28 @@ class PostgresStore:
         try:
             with self._lock:
                 rows = self._conn.execute(
-                    "SELECT * FROM samples WHERE run_id = %s ORDER BY position",
+                    "SELECT * FROM trials WHERE run_id = %s ORDER BY position",
                     (run_id,),
                 ).fetchall()
                 metric_rows = self._conn.execute(
-                    "SELECT * FROM sample_metrics WHERE run_id = %s "
-                    "ORDER BY sample_id, position",
+                    "SELECT * FROM trial_graders WHERE run_id = %s "
+                    "ORDER BY task_id, trial_index, position",
                     (run_id,),
                 ).fetchall()
                 hitl_rows = self._conn.execute(
-                    "SELECT * FROM sample_hitl WHERE run_id = %s "
-                    "ORDER BY sample_id, seq",
+                    "SELECT * FROM trial_hitl WHERE run_id = %s "
+                    "ORDER BY task_id, trial_index, seq",
                     (run_id,),
                 ).fetchall()
         except psycopg.Error as exc:
-            raise StoreError(f"failed to load samples for {run_id}: {exc}") from exc
+            raise StoreError(f"failed to load trials for {run_id}: {exc}") from exc
 
-        graders_by_trial: dict[str, list[GraderResult]] = {}
+        graders_by_trial: dict[tuple[str, int], list[GraderResult]] = {}
         for row in metric_rows:
-            graders_by_trial.setdefault(row["sample_id"], []).append(
+            key = (row["task_id"], int(row["trial_index"]))
+            graders_by_trial.setdefault(key, []).append(
                 GraderResult(
-                    grader=row["evaluator"],
+                    grader=row["grader"],
                     metric=row["metric"],
                     score=row["score"],
                     passed=bool(row["passed"]),
@@ -363,9 +368,10 @@ class PostgresStore:
                 )
             )
 
-        hitl_by_trial: dict[str, list[HitlInfo]] = {}
+        hitl_by_trial: dict[tuple[str, int], list[HitlInfo]] = {}
         for row in hitl_rows:
-            hitl_by_trial.setdefault(row["sample_id"], []).append(
+            key = (row["task_id"], int(row["trial_index"]))
+            hitl_by_trial.setdefault(key, []).append(
                 HitlInfo(
                     seq=row["seq"],
                     state=row["state"],
@@ -375,9 +381,7 @@ class PostgresStore:
                     previous_trace_id=row["previous_trace_id"],
                     preview_trace_id=row["preview_trace_id"],
                     final_trace_id=row["final_trace_id"],
-                    interrupt_ids=json.loads(
-                        row["interrupt_ids_json"] or "[]"
-                    ),
+                    interrupt_ids=json.loads(row["interrupt_ids_json"] or "[]"),
                     received_at=row["requested_at"],
                     decided_at=row["decided_at"],
                     reason=row["reason"],
@@ -387,16 +391,20 @@ class PostgresStore:
 
         results: list[TrialResult] = []
         for row in rows:
-            agent_run = AgentRunResult.model_validate_json(row["target_json"])
-            chain = hitl_by_trial.get(row["sample_id"])
+            key = (row["task_id"], int(row["trial_index"]))
+            agent_run = AgentRunResult.model_validate_json(row["agent_run_json"])
+            chain = hitl_by_trial.get(key)
             if chain:
                 agent_run.hitl_chain = chain
                 agent_run.hitl = chain[-1]
             results.append(
                 TrialResult(
-                    task=Task.model_validate_json(row["sample_json"]),
+                    task=Task.model_validate_json(row["task_json"]),
+                    task_id=row["task_id"],
+                    trial_index=int(row["trial_index"]),
+                    trial_id=row["trial_id"],
                     agent_harness=agent_run,
-                    metrics=graders_by_trial.get(row["sample_id"], []),
+                    metrics=graders_by_trial.get(key, []),
                     passed=bool(row["passed"]),
                     score=float(row.get("score") or 0.0),
                 )

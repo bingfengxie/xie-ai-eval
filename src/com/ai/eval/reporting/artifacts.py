@@ -24,13 +24,13 @@ def write_run_artifacts(
     artifacts = {
         "report_md": run_dir / "report.md",
         "report_html": run_dir / "report.html",
-        "samples_csv": run_dir / "samples.csv",
+        "trials_csv": run_dir / "trials.csv",
         "metrics_csv": run_dir / "metrics.csv",
         "badcases_jsonl": run_dir / "badcases.jsonl",
     }
     artifacts["report_md"].write_text(render_markdown(run, results), encoding="utf-8")
     artifacts["report_html"].write_text(render_html(run, results), encoding="utf-8")
-    artifacts["samples_csv"].write_text(render_trials_csv(results), encoding="utf-8")
+    artifacts["trials_csv"].write_text(render_trials_csv(results), encoding="utf-8")
     artifacts["metrics_csv"].write_text(render_metrics_csv(results), encoding="utf-8")
     artifacts["badcases_jsonl"].write_text(export_badcases(results), encoding="utf-8")
     return {name: str(path) for name, path in artifacts.items()}

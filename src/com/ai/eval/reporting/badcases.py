@@ -28,6 +28,9 @@ def export_badcases(
     for trial in selected:
         record = {
             "id": trial.task.id,
+            "task_id": trial.task_id,
+            "trial_index": trial.trial_index,
+            "trial_id": trial.trial_id,
             "input": trial.task.input,
             "expected": trial.task.expected,
             "context": trial.task.context,
@@ -36,6 +39,7 @@ def export_badcases(
             "status": trial.agent_harness.status,
             "error": trial.agent_harness.error,
             "passed": trial.passed,
+            "score": trial.score,
             "failed_metrics": [
                 metric.metric for metric in trial.metrics if not metric.passed
             ],

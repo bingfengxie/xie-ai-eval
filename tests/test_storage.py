@@ -194,3 +194,77 @@ def test_count_runs(store: PostgresStore) -> None:
     finally:
         store.delete_run(run_id)
     assert store.count_runs() == before
+
+
+def test_storage_uses_trial_tables_and_composite_key(store: PostgresStore) -> None:
+    run_id = _unique("run")
+    task_id = _unique("task")
+    try:
+        run = _run(run_id, [])
+        trial1 = _sample_result(task_id)
+        trial2 = _sample_result(task_id)
+        trial2.trial_index = 2
+        trial2.trial_id = f"{task_id}#trial-2"
+        trial2.passed = False
+        store.save_run(run, [trial1, trial2])
+
+        tables = {
+            row["table_name"]
+            for row in store._conn.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'public'"
+            ).fetchall()
+        }
+        assert {"trials", "trial_graders", "trial_hitl"} <= tables
+        assert not ({"samples", "sample_metrics", "sample_hitl"} & tables)
+
+        loaded = store.get_trial_results(run_id)
+        assert [(item.task_id, item.trial_index, item.trial_id) for item in loaded] == [
+            (task_id, 1, f"{task_id}#trial-1"),
+            (task_id, 2, f"{task_id}#trial-2"),
+        ]
+        assert [item.passed for item in loaded] == [True, False]
+        assert len(loaded[0].metrics) == 2
+        assert len(loaded[1].metrics) == 2
+    finally:
+        store.delete_run(run_id)
+
+
+def test_schema_migration_clears_legacy_tables_and_preserves_runs(store: PostgresStore) -> None:
+    run_id = _unique("run")
+    try:
+        run = EvaluationRun(
+            id=run_id,
+            task_name="migration-check",
+            target_name="x",
+            status="running",
+            started_at=1.0,
+        )
+        store.upsert_run(run)
+        with store._lock, store._conn.transaction():
+            store._conn.execute(
+                "CREATE TABLE IF NOT EXISTS samples (sample_id TEXT PRIMARY KEY)"
+            )
+            store._conn.execute(
+                "CREATE TABLE IF NOT EXISTS sample_hitl (sample_id TEXT)"
+            )
+            store._conn.execute(
+                "CREATE TABLE IF NOT EXISTS sample_metrics (sample_id TEXT)"
+            )
+            store._conn.execute(
+                "INSERT INTO samples (sample_id) VALUES ('legacy-row') "
+                "ON CONFLICT DO NOTHING"
+            )
+        with PostgresStore(store.dsn) as migrated:
+            tables = {
+                row["table_name"]
+                for row in migrated._conn.execute(
+                    "SELECT table_name FROM information_schema.tables "
+                    "WHERE table_schema = 'public'"
+                ).fetchall()
+            }
+            assert {"trials", "trial_graders", "trial_hitl"} <= tables
+            assert not ({"samples", "sample_metrics", "sample_hitl"} & tables)
+            assert migrated.get_run(run_id) is not None
+    finally:
+        store.delete_run(run_id)

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from ..config import GraderConfig
 from ..domain import Alert, MetricSummary, RunStatus, RunSummary, TrialResult
+from .pass_metrics import compute_pass_metrics
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,7 @@ def build_summary(
 
     started = started_at if started_at is not None else time.time()
     finished = finished_at if finished_at is not None else time.time()
+    pass_result = compute_pass_metrics(results)
 
     summary = RunSummary(
         total=total,
@@ -142,6 +144,10 @@ def build_summary(
         p95_latency_ms=_percentile(latencies, 0.95),
         total_tokens=total_tokens,
         total_cost_usd=total_cost,
+        task_count=pass_result.task_count,
+        task_passed=pass_result.task_passed,
+        task_pass_rate=pass_result.task_pass_rate,
+        pass_metrics=pass_result.pass_metrics,
         metrics=metric_summaries,
         started_at=started,
         finished_at=finished,

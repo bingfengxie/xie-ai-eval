@@ -64,7 +64,7 @@ def progress_printer(task_name: str):
             f" error={detail[:300]}" if detail else ""
         )
         print(
-            f"[{task_name}] {completed}/{total} {result.task.id} "
+            f"[{task_name}] {completed}/{total} {result.trial_id} "
             f"{status} {metrics}{suffix}".rstrip(),
             flush=True,
         )

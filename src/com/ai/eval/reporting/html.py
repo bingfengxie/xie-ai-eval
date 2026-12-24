@@ -16,6 +16,7 @@ from .formatting import (
     score,
     trace_lines,
     truncate_text,
+    visible_pass_metrics,
 )
 
 _HTML_STYLE = """
@@ -57,6 +58,8 @@ def render_html(run: EvaluationRun, results: list[TrialResult]) -> str:
     cards = [
         ("Trials", str(summary.total)),
         ("Pass rate", pct(summary.pass_rate)),
+        ("Tasks", str(summary.task_count)),
+        ("Task pass rate", pct(summary.task_pass_rate)),
         ("Weighted score", score(summary.overall_score)),
         ("Failed / skipped", f"{summary.failed} / {summary.skipped}"),
         ("HITL pending", str(summary.pending)),
@@ -91,6 +94,26 @@ def render_html(run: EvaluationRun, results: list[TrialResult]) -> str:
         "</tr>"
         for metric in summary.metrics
     )
+
+    pass_metrics = visible_pass_metrics(run, summary)
+    pass_html = ""
+    if pass_metrics:
+        pass_rows = "".join(
+            "<tr>"
+            f"<td>pass@{item.k} / pass^{item.k}</td>"
+            f"<td>{pct(item.pass_at_k)}</td>"
+            f"<td>{pct(item.pass_pow_k)}</td>"
+            f"<td>{item.evaluated_tasks}</td>"
+            f"<td>{item.insufficient_trials}</td>"
+            "</tr>"
+            for item in pass_metrics
+        )
+        pass_html = (
+            "<h2>pass@k / pass^k</h2>"
+            "<table><thead><tr><th>Metric</th><th>pass@k</th><th>pass^k</th>"
+            "<th>Evaluated tasks</th><th>Insufficient trials</th></tr></thead>"
+            f"<tbody>{pass_rows}</tbody></table>"
+        )
 
     hitl_html = ""
     hitl_trials = [
@@ -187,6 +210,7 @@ def render_html(run: EvaluationRun, results: list[TrialResult]) -> str:
 <table><thead><tr><th>Metric</th><th>Grader</th><th>Required</th><th>Trials</th>
 <th>Passed</th><th>Pass rate</th><th>Mean score</th><th>Assertions</th></tr></thead>
 <tbody>{metric_rows}</tbody></table>
+{pass_html}
 {hitl_html}
 <h2>Failed trials ({failure_count})</h2>
 {"".join(failure_html) or '<p class="muted">All trials passed.</p>'}

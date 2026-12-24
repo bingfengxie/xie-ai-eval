@@ -138,7 +138,9 @@ def test_csv_exports() -> None:
     samples_csv = render_trials_csv(results)
     rows = list(csv.DictReader(io.StringIO(samples_csv)))
     assert len(rows) == 2
-    assert rows[0]["sample_id"] == "s1"
+    assert rows[0]["task_id"] == "s1"
+    assert rows[0]["trial_index"] == "1"
+    assert rows[0]["trial_id"] == "s1#trial-1"
     assert rows[0]["passed"] == "yes"
     assert rows[1]["passed"] == "no"
     assert "answer=0.0000:fail" in rows[1]["metrics"]

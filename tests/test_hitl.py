@@ -378,8 +378,8 @@ async def test_reconcile_attaches_late_resume_trace(
     try:
         store.save_run(run, [pending])
         row = store._conn.execute(
-            "SELECT hitl_state, preview_trace_id FROM samples "
-            "WHERE run_id = %s AND sample_id = %s",
+            "SELECT hitl_state, preview_trace_id FROM trials "
+            "WHERE run_id = %s AND task_id = %s AND trial_index = 1",
             (run_id, sample_id),
         ).fetchone()
         assert row["hitl_state"] == "awaiting_confirmation"
@@ -407,7 +407,7 @@ async def test_reconcile_attaches_late_resume_trace(
         assert len(restored.agent_harness.hitl_chain) == 1
         hitl_rows = store._conn.execute(
             "SELECT seq, state, preview_trace_id, final_trace_id "
-            "FROM sample_hitl WHERE run_id = %s AND sample_id = %s "
+            "FROM trial_hitl WHERE run_id = %s AND task_id = %s AND trial_index = 1 "
             "ORDER BY seq",
             (run_id, sample_id),
         ).fetchall()
@@ -416,8 +416,8 @@ async def test_reconcile_attaches_late_resume_trace(
         assert hitl_rows[0]["final_trace_id"] == resume_id
         assert restored.metrics and restored.metrics[0].passed
         row = store._conn.execute(
-            "SELECT hitl_state, final_trace_id FROM samples "
-            "WHERE run_id = %s AND sample_id = %s",
+            "SELECT hitl_state, final_trace_id FROM trials "
+            "WHERE run_id = %s AND task_id = %s AND trial_index = 1",
             (run_id, sample_id),
         ).fetchone()
         assert row["hitl_state"] == "approved"

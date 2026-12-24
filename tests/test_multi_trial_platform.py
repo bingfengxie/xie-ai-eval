@@ -1,0 +1,136 @@
+"""Main-seam Multi-Trial execution through EvalPlatform and persistence."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+from pathlib import Path
+
+from com.ai.eval.agent_harness.base import AgentHarness
+from com.ai.eval.application import EvalPlatform
+from com.ai.eval.config import (
+    AgentHarnessConfig,
+    BudgetConfig,
+    ConcurrencyConfig,
+    DatasetConfig,
+    EvaluationSuiteConfig,
+    GraderConfig,
+    ReportConfig,
+    RetryConfig,
+    ScoringConfig,
+)
+from com.ai.eval.domain import AgentRunResult, Task, Transcript
+from com.ai.eval.storage import PostgresStore
+from tests.support import write_jsonl
+
+
+class ScheduledHarness(AgentHarness):
+    def __init__(self, outputs: dict[str, list[str]]):
+        self.config = None
+        self.name = "scheduled"
+        self.outputs = {key: list(value) for key, value in outputs.items()}
+
+    async def run(self, task: Task) -> AgentRunResult:
+        queue = self.outputs.get(task.id) or ["ok"]
+        output = queue.pop(0) if queue else "ok"
+        return AgentRunResult(
+            sample_id=task.id,
+            output=output,
+            status="success",
+            trace=Transcript(final_answer=output),
+        )
+
+
+async def test_platform_runs_trials_and_persists_metrics_and_artifacts(
+    store: PostgresStore, tmp_path: Path, monkeypatch
+) -> None:
+    dataset_path = write_jsonl(
+        tmp_path / "tasks.jsonl",
+        [
+            {"id": "t1", "input": "q1", "expected": "ok"},
+            {"id": "t2", "input": "q2", "expected": "ok", "metadata": {"trials": 1}},
+        ],
+    )
+    harness = ScheduledHarness(
+        {"t1": ["ok", "bad"], "t2": ["ok"]}
+    )
+    config = EvaluationSuiteConfig(
+        name="multi-trial-suite",
+        dataset=DatasetConfig(path=str(dataset_path)),
+        agent_harness=AgentHarnessConfig(type="otel", name="fake"),
+        graders=[
+            GraderConfig(
+                type="contains",
+                name="answer",
+                required=True,
+                params={"expected": "ok"},
+            )
+        ],
+        scoring=ScoringConfig(mode="binary"),
+        trials=2,
+        report=ReportConfig(pass_k=[1, 2]),
+        budget=BudgetConfig(),
+        retries=RetryConfig(max_attempts=1),
+        concurrency=ConcurrencyConfig(shards=1, max_concurrency=1),
+        output_dir=str(tmp_path / "runs"),
+    )
+    monkeypatch.setattr(
+        "com.ai.eval.application.platform.build_agent_harness",
+        lambda cfg, store=None: harness,
+    )
+    platform = EvalPlatform(store=store)
+    run_id = ""
+    try:
+        outcome = await platform.run_task(config, output_dir=tmp_path / "runs")
+        run_id = outcome.run.id
+        assert [trial.trial_id for trial in outcome.trials] == [
+            "t1#trial-1",
+            "t1#trial-2",
+            "t2#trial-1",
+        ]
+        assert [trial.passed for trial in outcome.trials] == [True, False, True]
+        summary = outcome.run.summary
+        assert summary is not None
+        assert summary.total == 3
+        assert summary.task_count == 2
+        assert summary.task_passed == 1
+        assert summary.task_pass_rate == 0.5
+        by_k = {item.k: item for item in summary.pass_metrics}
+        assert by_k[1].pass_at_k == 0.75
+        assert by_k[2].insufficient_trials == 1
+        assert by_k[2].pass_at_k == 1.0
+        assert by_k[2].pass_pow_k == 0.0
+
+        persisted = store.get_trial_results(run_id)
+        assert [trial.trial_id for trial in persisted] == [
+            "t1#trial-1",
+            "t1#trial-2",
+            "t2#trial-1",
+        ]
+        assert persisted[0].metrics[0].assertions[0].name == "ok"
+
+        artifacts = outcome.artifacts
+        assert "trials_csv" in artifacts
+        assert all(not key.endswith("samples_csv") for key in artifacts)
+        assert artifacts["trials_csv"].endswith("trials.csv")
+        rows = list(csv.DictReader(io.StringIO(Path(artifacts["trials_csv"]).read_text())))
+        assert [(row["task_id"], row["trial_index"], row["trial_id"]) for row in rows] == [
+            ("t1", "1", "t1#trial-1"),
+            ("t1", "2", "t1#trial-2"),
+            ("t2", "1", "t2#trial-1"),
+        ]
+        report = Path(artifacts["report_md"]).read_text()
+        assert "Task pass rate" in report
+        assert "pass@1" in report
+        assert "pass@2" in report
+        badcases = [
+            json.loads(line)
+            for line in Path(artifacts["badcases_jsonl"]).read_text().strip().splitlines()
+        ]
+        assert badcases[0]["task_id"] == "t1"
+        assert badcases[0]["trial_index"] == 2
+        assert badcases[0]["trial_id"] == "t1#trial-2"
+    finally:
+        if run_id:
+            store.delete_run(run_id)

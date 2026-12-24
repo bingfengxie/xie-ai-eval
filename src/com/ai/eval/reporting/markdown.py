@@ -11,6 +11,7 @@ from .formatting import (
     score,
     trace_lines,
     truncate_text,
+    visible_pass_metrics,
 )
 
 
@@ -34,6 +35,8 @@ def render_markdown(run: EvaluationRun, results: list[TrialResult]) -> str:
             f"| Duration | {summary.duration_s:.2f}s |",
             f"| Trials | {summary.total} (success {summary.succeeded}, failed {summary.failed}, skipped {summary.skipped}, pending {summary.pending}) |",
             f"| Passed trials | {summary.passed} / {summary.total} ({pct(summary.pass_rate)}) |",
+            f"| Tasks | {summary.task_count} |",
+            f"| Task pass rate | {summary.task_passed} / {summary.task_count} ({pct(summary.task_pass_rate)}) |",
             f"| Weighted score | {score(summary.overall_score)} |",
             f"| Avg / P95 latency | {summary.avg_latency_ms:.1f} ms / {summary.p95_latency_ms:.1f} ms |",
             f"| Tokens / cost | {summary.total_tokens} / ${summary.total_cost_usd:.6f} |",
@@ -62,6 +65,21 @@ def render_markdown(run: EvaluationRun, results: list[TrialResult]) -> str:
             f"{metric.assertions_passed}/{metric.assertions_total} |"
         )
     lines.append("")
+
+    pass_metrics = visible_pass_metrics(run, summary)
+    if pass_metrics:
+        lines.append("## pass@k / pass^k")
+        lines.append("")
+        lines.append(
+            "| Metric | pass@k | pass^k | Evaluated tasks | Insufficient trials |"
+        )
+        lines.append("| ---: | ---: | ---: | ---: | ---: |")
+        for item in pass_metrics:
+            lines.append(
+                f"| pass@{item.k} / pass^{item.k} | {pct(item.pass_at_k)} | {pct(item.pass_pow_k)} | "
+                f"{item.evaluated_tasks} | {item.insufficient_trials} |"
+            )
+        lines.append("")
 
     hitl_trials = [
         trial

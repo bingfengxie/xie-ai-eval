@@ -57,6 +57,7 @@ class RetryConfig(_StrictModel):
 class ConcurrencyConfig(_StrictModel):
     shards: int = Field(default=4, ge=1, le=1024)
     max_concurrency: int = Field(default=8, ge=1, le=1024)
+    parallel_trials: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -282,6 +283,18 @@ class AlertingConfig(_StrictModel):
         return value
 
 
+class ReportConfig(_StrictModel):
+    pass_k: list[int] = Field(default_factory=list)
+
+    @field_validator("pass_k")
+    @classmethod
+    def _positive_pass_k(cls, value: list[int]) -> list[int]:
+        for item in value:
+            if int(item) < 1:
+                raise ValueError("report.pass_k values must be >= 1")
+        return [int(item) for item in value]
+
+
 class EvaluationSuiteConfig(_StrictModel):
     """A complete, reproducible evaluation suite."""
 
@@ -300,6 +313,8 @@ class EvaluationSuiteConfig(_StrictModel):
     concurrency: ConcurrencyConfig = Field(default_factory=ConcurrencyConfig)
     alerting: AlertingConfig = Field(default_factory=AlertingConfig)
     scoring: ScoringConfig = Field(default_factory=ScoringConfig)
+    trials: int = Field(default=1, ge=1)
+    report: ReportConfig = Field(default_factory=ReportConfig)
     output_dir: str = "runs"
     priority: int = Field(default=5, ge=0, le=100)
     tags: list[str] = Field(default_factory=list)

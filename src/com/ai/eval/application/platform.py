@@ -167,6 +167,7 @@ class EvalPlatform:
             concurrency=config.concurrency,
             progress=progress,
             scoring=config.scoring,
+            trials=config.trials,
         )
         engine.run_id = run_id
 
@@ -334,11 +335,11 @@ class EvalPlatform:
             path.write_text(render_html(run, results), encoding="utf-8")
             artifacts["report_html"] = str(path)
         if "csv" in formats:
-            samples_path = run_dir / "samples.csv"
-            samples_path.write_text(render_trials_csv(results), encoding="utf-8")
+            trials_path = run_dir / "trials.csv"
+            trials_path.write_text(render_trials_csv(results), encoding="utf-8")
             metrics_path = run_dir / "metrics.csv"
             metrics_path.write_text(render_metrics_csv(results), encoding="utf-8")
-            artifacts["samples_csv"] = str(samples_path)
+            artifacts["trials_csv"] = str(trials_path)
             artifacts["metrics_csv"] = str(metrics_path)
         return artifacts
 
@@ -515,6 +516,9 @@ class EvalPlatform:
                         )
                         results[index] = TrialResult(
                             task=result.task,
+                            task_id=result.task_id,
+                            trial_index=result.trial_index,
+                            trial_id=result.trial_id,
                             agent_harness=new_agent_run,
                             metrics=metrics,
                             passed=passed,
@@ -569,6 +573,9 @@ class EvalPlatform:
                         )
                         results[index] = TrialResult(
                             task=result.task,
+                            task_id=result.task_id,
+                            trial_index=result.trial_index,
+                            trial_id=result.trial_id,
                             agent_harness=new_agent_run,
                             metrics=[],
                             passed=False,

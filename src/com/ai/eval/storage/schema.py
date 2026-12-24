@@ -17,15 +17,23 @@ CREATE TABLE IF NOT EXISTS runs (
     error TEXT
 );
 
-CREATE TABLE IF NOT EXISTS samples (
+-- Legacy evaluation tables used sample-based keys; clear and recreate the
+-- Trial-based schema (approved migration strategy: old data may be cleared).
+DROP TABLE IF EXISTS sample_metrics CASCADE;
+DROP TABLE IF EXISTS sample_hitl CASCADE;
+DROP TABLE IF EXISTS samples CASCADE;
+
+CREATE TABLE IF NOT EXISTS trials (
     run_id TEXT NOT NULL,
-    sample_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    trial_index INTEGER NOT NULL,
+    trial_id TEXT NOT NULL,
     position INTEGER NOT NULL,
     status TEXT NOT NULL,
     passed BOOLEAN NOT NULL,
     score DOUBLE PRECISION NOT NULL DEFAULT 0,
-    sample_json TEXT NOT NULL,
-    target_json TEXT NOT NULL,
+    task_json TEXT NOT NULL,
+    agent_run_json TEXT NOT NULL,
     latency_ms DOUBLE PRECISION NOT NULL,
     tokens INTEGER NOT NULL,
     cost_usd DOUBLE PRECISION NOT NULL,
@@ -34,20 +42,16 @@ CREATE TABLE IF NOT EXISTS samples (
     hitl_json TEXT,
     preview_trace_id TEXT,
     final_trace_id TEXT,
-    PRIMARY KEY (run_id, sample_id),
+    PRIMARY KEY (run_id, task_id, trial_index),
     FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
 );
 
--- Existing databases: add HITL columns in place.
-ALTER TABLE samples ADD COLUMN IF NOT EXISTS hitl_state TEXT;
-ALTER TABLE samples ADD COLUMN IF NOT EXISTS hitl_json TEXT;
-ALTER TABLE samples ADD COLUMN IF NOT EXISTS preview_trace_id TEXT;
-ALTER TABLE samples ADD COLUMN IF NOT EXISTS final_trace_id TEXT;
-ALTER TABLE samples ADD COLUMN IF NOT EXISTS score DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE trials ADD COLUMN IF NOT EXISTS score DOUBLE PRECISION NOT NULL DEFAULT 0;
 
-CREATE TABLE IF NOT EXISTS sample_hitl (
+CREATE TABLE IF NOT EXISTS trial_hitl (
     run_id TEXT NOT NULL,
-    sample_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    trial_index INTEGER NOT NULL,
     seq INTEGER NOT NULL,
     state TEXT NOT NULL,
     action TEXT,
@@ -61,28 +65,27 @@ CREATE TABLE IF NOT EXISTS sample_hitl (
     decided_at DOUBLE PRECISION,
     reason TEXT,
     inferred BOOLEAN NOT NULL DEFAULT FALSE,
-    PRIMARY KEY (run_id, sample_id, seq),
-    FOREIGN KEY (run_id, sample_id) REFERENCES samples(run_id, sample_id)
-        ON DELETE CASCADE
+    PRIMARY KEY (run_id, task_id, trial_index, seq),
+    FOREIGN KEY (run_id, task_id, trial_index)
+        REFERENCES trials(run_id, task_id, trial_index) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS sample_metrics (
+CREATE TABLE IF NOT EXISTS trial_graders (
     run_id TEXT NOT NULL,
-    sample_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    trial_index INTEGER NOT NULL,
     position INTEGER NOT NULL,
-    evaluator TEXT NOT NULL,
+    grader TEXT NOT NULL,
     metric TEXT NOT NULL,
     score DOUBLE PRECISION NOT NULL,
     passed BOOLEAN NOT NULL,
     reason TEXT NOT NULL,
     assertions_json TEXT NOT NULL DEFAULT '[]',
     details_json TEXT NOT NULL,
-    PRIMARY KEY (run_id, sample_id, metric),
-    FOREIGN KEY (run_id, sample_id) REFERENCES samples(run_id, sample_id)
-        ON DELETE CASCADE
+    PRIMARY KEY (run_id, task_id, trial_index, metric),
+    FOREIGN KEY (run_id, task_id, trial_index)
+        REFERENCES trials(run_id, task_id, trial_index) ON DELETE CASCADE
 );
-
-ALTER TABLE sample_metrics ADD COLUMN IF NOT EXISTS assertions_json TEXT NOT NULL DEFAULT '[]';
 
 CREATE TABLE IF NOT EXISTS otel_traces (
     trace_id TEXT PRIMARY KEY,
@@ -119,11 +122,13 @@ CREATE TABLE IF NOT EXISTS otel_spans (
 );
 
 CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at DESC);
-CREATE INDEX IF NOT EXISTS idx_metrics_metric ON sample_metrics(run_id, metric);
-CREATE INDEX IF NOT EXISTS idx_samples_passed ON samples(run_id, passed);
-CREATE INDEX IF NOT EXISTS idx_samples_hitl_state ON samples(hitl_state);
-CREATE INDEX IF NOT EXISTS idx_sample_hitl_preview ON sample_hitl(preview_trace_id);
-CREATE INDEX IF NOT EXISTS idx_sample_hitl_state ON sample_hitl(state);
+CREATE INDEX IF NOT EXISTS idx_trials_run_position ON trials(run_id, position);
+CREATE INDEX IF NOT EXISTS idx_trials_trial_id ON trials(run_id, trial_id);
+CREATE INDEX IF NOT EXISTS idx_trials_passed ON trials(run_id, passed);
+CREATE INDEX IF NOT EXISTS idx_trials_hitl_state ON trials(hitl_state);
+CREATE INDEX IF NOT EXISTS idx_trial_graders_metric ON trial_graders(run_id, metric);
+CREATE INDEX IF NOT EXISTS idx_trial_hitl_preview ON trial_hitl(preview_trace_id);
+CREATE INDEX IF NOT EXISTS idx_trial_hitl_state ON trial_hitl(state);
 CREATE INDEX IF NOT EXISTS idx_otel_traces_received ON otel_traces(received_at DESC);
 CREATE INDEX IF NOT EXISTS idx_otel_traces_service ON otel_traces(service_name);
 CREATE INDEX IF NOT EXISTS idx_otel_spans_trace ON otel_spans(trace_id);

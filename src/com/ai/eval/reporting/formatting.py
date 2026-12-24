@@ -6,7 +6,7 @@ import html
 from datetime import datetime
 from typing import Any
 
-from ..domain import AssertionResult, TrialResult
+from ..domain import AssertionResult, EvaluationRun, PassMetricSummary, TrialResult
 
 
 def fmt_time(timestamp: float | None) -> str:
@@ -96,3 +96,31 @@ def failed_assertion_names(trial: TrialResult) -> list[str]:
         f"{metric}/{assertion.name}"
         for metric, assertion in failed_assertion_entries(trial)
     ]
+
+
+def visible_pass_metrics(run: EvaluationRun, summary) -> list:
+    """Filter pass metrics according to ``run.config.report.pass_k``."""
+    report = run.config.get("report") if isinstance(run.config, dict) else None
+    requested: list[int] = []
+    if isinstance(report, dict):
+        raw = report.get("pass_k") or []
+        if isinstance(raw, list):
+            requested = [int(item) for item in raw]
+    metrics = list(getattr(summary, "pass_metrics", []) or [])
+    if requested:
+        allowed = set(requested)
+        selected = [item for item in metrics if item.k in allowed]
+        present = {item.k for item in selected}
+        task_count = int(getattr(summary, "task_count", 0) or 0)
+        for k in sorted(allowed - present):
+            selected.append(
+                PassMetricSummary(
+                    k=k,
+                    pass_at_k=0.0,
+                    pass_pow_k=0.0,
+                    evaluated_tasks=0,
+                    insufficient_trials=task_count,
+                )
+            )
+        return sorted(selected, key=lambda item: item.k)
+    return metrics
