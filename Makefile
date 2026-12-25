@@ -7,7 +7,7 @@ test:
 	uv run python -m pytest
 
 demo:
-	uv run xie-eval run -c examples/configs/act_agent_otel.yaml --output-dir demo-output
+	uv run xie-eval run -c scenarios/act_agent/suites/act_agent_otel.yaml --output-dir demo-output
 
 clean:
 	rm -rf .pytest_cache demo-output runs comparisons logs

@@ -2,7 +2,7 @@ name: act-agent-activity-create-live
 description: >
   Drive a real act-agent over HTTP and evaluate the OTLP trace it exports.
   Requires act-agent to export OTLP/HTTP to this platform (see
-  examples/act_agent_live_driver.py).
+  scenarios/act_agent/drivers/act_agent_live_driver.py).
 
 kind: capability
 
@@ -52,8 +52,8 @@ agent_harness:
     # LLM call path is llm_judge (params.api_key / XIE_EVAL_KEY), not used in this config.
     # Driver cleans up the session it creates after each trial (except
     # pending HITL); set ACT_AGENT_KEEP_SESSION=1 to retain them for debugging.
-    agent_command: uv run --no-sync python examples/act_agent_live_driver.py
-    agent_cwd: ../..
+    agent_command: uv run --no-sync python scenarios/act_agent/drivers/act_agent_live_driver.py
+    agent_cwd: ../../..
     agent_env:
       ACT_AGENT_URL: http://127.0.0.1:8088
       ACT_AGENT_TENANT: default

@@ -34,9 +34,9 @@ agent_harness:
       wait_for_status: ok
       allow_claim_fallback: false
     # Deterministic OTLP emitter used for the offline demo. Replace with
-    # `python examples/act_agent_live_driver.py` to drive a real act-agent.
-    agent_command: uv run --no-sync python examples/act_agent_trace_sender.py
-    agent_cwd: ../..
+    # `python scenarios/act_agent/drivers/act_agent_live_driver.py` to drive a real act-agent.
+    agent_command: uv run --no-sync python scenarios/act_agent/drivers/act_agent_trace_sender.py
+    agent_cwd: ../../..
     wait_timeout_s: 60
     poll_interval_s: 0.2
 

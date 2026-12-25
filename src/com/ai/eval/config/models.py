@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from pydantic import (
-    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -39,13 +38,7 @@ class BudgetConfig(_StrictModel):
     max_tokens: int | None = Field(default=None, ge=0)
     max_cost_usd: float | None = Field(default=None, ge=0)
     max_seconds: float | None = Field(default=None, ge=0)
-    per_trial_timeout_s: float = Field(
-        default=120.0,
-        gt=0,
-        validation_alias=AliasChoices(
-            "per_trial_timeout_s", "per_sample_timeout_s"
-        ),
-    )
+    per_trial_timeout_s: float = Field(default=120.0, gt=0)
 
 
 class RetryConfig(_StrictModel):
@@ -318,13 +311,8 @@ class EvaluationSuiteConfig(_StrictModel):
     description: str = ""
     kind: SuiteKind = "capability"
     dataset: DatasetConfig
-    agent_harness: AgentHarnessConfig = Field(
-        validation_alias=AliasChoices("agent_harness", "target")
-    )
-    graders: list[GraderConfig] = Field(
-        min_length=1,
-        validation_alias=AliasChoices("graders", "evaluators"),
-    )
+    agent_harness: AgentHarnessConfig
+    graders: list[GraderConfig] = Field(min_length=1)
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
     retries: RetryConfig = Field(default_factory=RetryConfig)
     concurrency: ConcurrencyConfig = Field(default_factory=ConcurrencyConfig)

@@ -289,7 +289,7 @@ def test_live_driver_sends_trial_header() -> None:
             }
         )
         proc = subprocess.run(
-            [sys.executable, "examples/act_agent_live_driver.py"],
+            [sys.executable, "scenarios/act_agent/drivers/act_agent_live_driver.py"],
             env=env,
             capture_output=True,
             text=True,

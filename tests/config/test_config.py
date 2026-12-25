@@ -150,12 +150,12 @@ def test_redact_config_removes_secrets() -> None:
         "list": [{"secret": "x"}],
     }
     redacted = redact_config(payload)
-    assert redacted["api_key"] == "***redacted***"
-    assert redacted["nested"]["password"] == "***redacted***"
-    assert redacted["token"] == "***redacted***"
+    assert redacted["api_key"] == "******"
+    assert redacted["nested"]["password"] == "******"
+    assert redacted["token"] == "******"
     assert redacted["nested"]["model"] == "gpt"
     assert redacted["options"]["max_tokens"] == 10
-    assert redacted["list"][0]["secret"] == "***redacted***"
+    assert redacted["list"][0]["secret"] == "******"
 
 
 def test_grader_config_defaults() -> None:

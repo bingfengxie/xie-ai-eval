@@ -1,6 +1,8 @@
 > GitHub Issue: [#1](https://github.com/bingfengxie/Xie-AI-Eval/issues/1)
 >
 > Status: Implemented in M1 (tickets #2–#12).
+>
+> Post-M1 cleanup: legacy YAML compatibility aliases (`evaluators` / `target` / `per_sample_timeout_s`) have been removed; only canonical config fields are accepted.
 
 ## Problem Statement
 

@@ -36,6 +36,7 @@ from ..domain import (
     AgentRunResult,
 )
 from ..errors import StoreError
+from ..redaction import redact_otel_span
 from ..hitl import aggregate_hitl_state
 from .schema import SCHEMA
 
@@ -445,7 +446,7 @@ class PostgresStore:
             trace_id = str(span.get("trace_id") or "").strip()
             if not trace_id:
                 continue
-            by_trace.setdefault(trace_id, []).append(span)
+            by_trace.setdefault(trace_id, []).append(redact_otel_span(span))
         if not by_trace:
             return {}
 

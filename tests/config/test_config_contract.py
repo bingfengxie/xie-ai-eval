@@ -1,4 +1,4 @@
-"""Legacy YAML field compatibility and removal of legacy Python aliases."""
+"""Removed legacy Python aliases and rejected legacy YAML fields."""
 
 from __future__ import annotations
 
@@ -86,29 +86,46 @@ def test_yaml_accepts_canonical_graders_and_timeout(tmp_path: Path) -> None:
     assert config.budget.per_trial_timeout_s == 30.0
 
 
-def test_yaml_still_accepts_legacy_fields(tmp_path: Path) -> None:
-    config_path = tmp_path / "legacy.yaml"
-    config_path.write_text(
-        """
-name: legacy-suite
-dataset:
-  path: data.jsonl
-target:
-  type: otel
-  otel: {service_name: demo}
-evaluators:
-  - {type: contains, name: answer}
+@pytest.mark.parametrize(
+    ("legacy_yaml", "field_name"),
+    [
+        (
+            """
+name: legacy-grader
+dataset: {path: data.jsonl}
+agent_harness: {type: otel}
+evaluators: [{type: contains, name: answer}]
+""",
+            "evaluators",
+        ),
+        (
+            """
+name: legacy-harness
+dataset: {path: data.jsonl}
+target: {type: otel}
+graders: [{type: contains, name: answer}]
+""",
+            "target",
+        ),
+        (
+            """
+name: legacy-timeout
+dataset: {path: data.jsonl}
+agent_harness: {type: otel}
+graders: [{type: contains, name: answer}]
 budget: {per_sample_timeout_s: 45}
 """,
-        encoding="utf-8",
-    )
-
-    config = load_suite_config(config_path)
-
-    assert isinstance(config, EvaluationSuiteConfig)
-    assert [grader.name for grader in config.graders] == ["answer"]
-    assert config.budget.per_trial_timeout_s == 45.0
-    assert config.agent_harness.name is None
+            "per_sample_timeout_s",
+        ),
+    ],
+)
+def test_legacy_yaml_fields_are_rejected(
+    tmp_path: Path, legacy_yaml: str, field_name: str
+) -> None:
+    config_path = tmp_path / f"legacy-{field_name}.yaml"
+    config_path.write_text(legacy_yaml, encoding="utf-8")
+    with pytest.raises(ConfigError, match="invalid evaluation suite config"):
+        load_suite_config(config_path)
 
 
 def test_load_from_dict_accepts_canonical_graders(tmp_path: Path) -> None:
@@ -136,61 +153,47 @@ def test_duplicate_grader_names_are_still_rejected(tmp_path: Path) -> None:
         load_suite_config(config_path)
 
 
-def test_providing_both_graders_and_evaluators_is_rejected(tmp_path: Path) -> None:
-    config_path = tmp_path / "both.yaml"
-    config_path.write_text(
-        """
+def test_canonical_keys_still_reject_legacy_duplicates(tmp_path: Path) -> None:
+    for filename, extra in (
+        ("both-graders.yaml", "evaluators: [{type: contains}]"),
+        ("both-harness.yaml", "target: {type: otel}"),
+        (
+            "both-timeout.yaml",
+            None,
+        ),
+    ):
+        if extra is not None:
+            text = f"""
 name: both
-dataset: {path: data.jsonl}
-agent_harness: {type: otel}
-graders: [{type: contains}]
-evaluators: [{type: contains}]
-""",
-        encoding="utf-8",
-    )
-    with pytest.raises(ConfigError, match="invalid evaluation suite config"):
-        load_suite_config(config_path)
-
-
-def test_providing_both_agent_harness_and_target_is_rejected(tmp_path: Path) -> None:
-    config_path = tmp_path / "both-harness.yaml"
-    config_path.write_text(
-        """
-name: both-harness
-dataset: {path: data.jsonl}
-agent_harness: {type: otel}
-target: {type: otel}
-graders: [{type: contains}]
-""",
-        encoding="utf-8",
-    )
-    with pytest.raises(ConfigError, match="invalid evaluation suite config"):
-        load_suite_config(config_path)
-
-
-def test_providing_both_budget_timeout_fields_is_rejected(tmp_path: Path) -> None:
-    config_path = tmp_path / "both-timeout.yaml"
-    config_path.write_text(
-        """
+dataset: {{path: data.jsonl}}
+agent_harness: {{type: otel}}
+graders: [{{type: contains}}]
+{extra}
+"""
+        else:
+            text = """
 name: both-timeout
 dataset: {path: data.jsonl}
 agent_harness: {type: otel}
 graders: [{type: contains}]
 budget: {per_trial_timeout_s: 10, per_sample_timeout_s: 20}
-""",
-        encoding="utf-8",
-    )
-    with pytest.raises(ConfigError, match="invalid evaluation suite config"):
-        load_suite_config(config_path)
+"""
+        config_path = tmp_path / filename
+        config_path.write_text(text, encoding="utf-8")
+        with pytest.raises(ConfigError, match="invalid evaluation suite config"):
+            load_suite_config(config_path)
 
 
 def test_example_configs_use_canonical_terms() -> None:
-    config_root = Path(__file__).resolve().parents[1] / "examples" / "configs"
+    repo_root = Path(__file__).resolve().parents[2]
+    config_root = repo_root / "scenarios" / "act_agent" / "suites"
     from com.ai.eval.config import OtelCorrelationConfig
 
     correlation = OtelCorrelationConfig()
     assert correlation.trial_id_attribute == "xie_eval.trial_id"
-    for path in sorted(config_root.glob("*.yaml")):
+    paths = sorted(config_root.glob("*.yaml"))
+    assert paths
+    for path in paths:
         config = load_suite_config(path)
         assert isinstance(config, EvaluationSuiteConfig)
         assert config.graders

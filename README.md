@@ -51,10 +51,10 @@ uv run xie-eval init-db
 uv run pytest
 
 # 5. 离线 OTel 示例（无需 act-agent / API Key）
-uv run xie-eval run -c examples/configs/act_agent_otel.yaml
+uv run xie-eval run -c scenarios/act_agent/suites/act_agent_otel.yaml
 
 # 6. 校验 suite 的 reference solution 与 Grader 配置（不启动 Agent/Environment）
-uv run xie-eval validate-suite -c examples/configs/act_agent_otel.yaml
+uv run xie-eval validate-suite -c scenarios/act_agent/suites/act_agent_otel.yaml
 ```
 
 > 连接串解析顺序：`--dsn` > `XIE_EVAL_DATABASE_URL` > `DATABASE_URL` > 默认 `postgresql://act:act@127.0.0.1:5432/xie_eval`。
@@ -180,8 +180,8 @@ output_dir: runs
 说明：
 
 - `kind: regression` 且未显式配置 `alerting.thresholds` 时，默认对 `overall_pass_rate` 使用阈值 `1.0`；`kind: capability` 默认不产生告警。
-- 旧 YAML 字段兼容：`evaluators`（等价 `graders`）、`per_sample_timeout_s`（旧名，等价 `per_trial_timeout_s`）、`target`（旧名，等价 `agent_harness`）。
-- 配置支持 `${ENV_VAR}` / `${ENV_VAR:-default}` 环境变量替换、相对路径解析、未知字段拒绝与密钥脱敏。
+- 仅使用规范配置字段；旧字段（`evaluators` / `target` / `per_sample_timeout_s`）已移除并会被配置校验拒绝。
+- 配置支持 `${ENV_VAR}` / `${ENV_VAR:-default}` 环境变量替换、相对路径解析、未知字段拒绝与密钥脱敏（敏感值统一打码为 `******`）。
 
 ### Grader 类型
 
@@ -371,14 +371,14 @@ uv run uvicorn act_agent.main:app --port 8088
 
 # 3. 在 xie-ai-eval 仓库执行 live eval
 cd /Users/xiebingfeng/pythonSpaces/xie-ai-eval
-uv run xie-eval run -c examples/configs/act_agent_live.yaml
+uv run xie-eval run -c scenarios/act_agent/suites/act_agent_live.yaml
 
 # 4. 如存在 hitl_pending Trial，启动接收器并 reconcile
 uv run xie-eval otlp-server --port 4318 &
 uv run xie-eval reconcile --run-id <run_id> --watch
 ```
 
-`examples/act_agent_live.yaml` 使用 `agent_command: uv run --no-sync python examples/act_agent_live_driver.py`，自动完成登录 → 建会话 → `/messages` → 审批 `/resume`，并携带 `X-Xie-Eval-Trial-Id`。驱动会在 Trial 结束后清理自己创建的会话（pending HITL 会话保留，`ACT_AGENT_KEEP_SESSION=1` 可保留调试）。
+`scenarios/act_agent/suites/act_agent_live.yaml` 使用 `agent_command: uv run --no-sync python scenarios/act_agent/drivers/act_agent_live_driver.py`，自动完成登录 → 建会话 → `/messages` → 审批 `/resume`，并携带 `X-Xie-Eval-Trial-Id`。驱动会在 Trial 结束后清理自己创建的会话（pending HITL 会话保留，`ACT_AGENT_KEEP_SESSION=1` 可保留调试）。
 
 **API Key 归属**：规则 Grader / `outcome` / `transcript` / `validate-suite` 不调用 LLM；live eval 中的 LLM 请求由 act-agent 发起，使用 act-agent 的 `ACT_AGENT_LLM_API_KEY`（`act-agent/.env` 或进程环境）。xie-ai-eval 自身仅 `llm_judge` 会调用 LLM：优先 `params.api_key`（字面量 / 环境变量名 / `${VAR}`），否则回退 `XIE_EVAL_KEY`（项目根目录 `.env` 或进程环境变量）。
 
@@ -390,7 +390,7 @@ uv run xie-eval reconcile --run-id <run_id> --watch
 import asyncio
 from com.ai.eval.api import EvalPlatform, load_suite_config
 
-config = load_suite_config("examples/configs/act_agent_otel.yaml")
+config = load_suite_config("scenarios/act_agent/suites/act_agent_otel.yaml")
 
 # 校验 reference solution（无需 Store）
 validation = asyncio.run(EvalPlatform.validate_suite(config, require_all=False))
@@ -425,6 +425,26 @@ Scoring / pass@k / pass^k / Alerts
       │
       ├──► PostgreSQLStore（runs / trials / trial_graders / trial_hitl）
       └──► Reporting（Markdown / HTML / CSV / Badcases / Compare）
+```
+
+场景目录（示例数据集、评测套件配置与触发驱动）：
+
+```text
+scenarios/
+└── act_agent/
+    ├── suites/         # act_agent_otel.yaml / act_agent_live.yaml
+    ├── datasets/       # act_agent_activity.jsonl
+    └── drivers/        # act_agent_live_driver.py / act_agent_trace_sender.py
+```
+
+测试目录与被测包结构对齐：
+
+```text
+tests/
+├── agent_harness/  application/  config/  datasets/  environments/
+├── execution/      graders/      otlp/    reporting/ storage/
+├── test_hitl.py    test_logging_setup.py  test_redaction.py
+├── conftest.py     support.py
 ```
 
 ```text
