@@ -1,8 +1,7 @@
 > GitHub Issue: [#1](https://github.com/bingfengxie/Xie-AI-Eval/issues/1)
 >
 > Status: Implemented in M1 (tickets #2–#12).
->
-> Post-M1 cleanup: legacy YAML compatibility aliases (`evaluators` / `target` / `per_sample_timeout_s`) have been removed; only canonical config fields are accepted.
+
 
 ## Problem Statement
 
@@ -19,7 +18,7 @@
 
 在现有 xie-ai-eval 平台上演进（不重写），按 Anthropic《Demystifying evals for AI agents》的 “Components of evaluations for agents” 补齐专业 Evaluation harness：
 
-- 统一采用文章术语并彻底重命名领域模型、存储、关联协议、CLI 输出与报告；除旧 YAML 字段兼容外，移除 `sample` 命名。
+- 统一采用文章术语并彻底重命名领域模型、存储、关联协议、CLI 输出与报告，移除 `sample` 命名。
 - 执行单元从 Task 演进为 `Task × Trial`：支持每个 Task 多 Trial 独立执行，并聚合 `pass@k` / `pass^k` 与 Task 通过率。
 - 将 evaluator 升级为 Grader + Assertion 模型，支持 Code-based / Model-based Grader 的断言结果、部分分，以及 binary / weighted / hybrid 三种 Task scoring 模式。
 - 引入可插拔的一等 Environment 接口与 Outcome 终态记录，新增 `outcome`、`transcript` Grader。
@@ -45,13 +44,11 @@
 14. As a product lead, I want `regression` suites to default to an `overall_pass_rate` alert threshold of 1.0 when no explicit thresholds are configured, so that regressions are surfaced immediately.
 15. As a product lead, I want `capability` suites not to raise default alerts, so that low initial scores are treated as a hill to climb rather than a failure.
 16. As an evaluation engineer, I want `EvaluationSuiteConfig` to replace `TaskConfig` as the canonical configuration entity, so that a suite is clearly a collection of Tasks rather than a single test case.
-17. As an existing user, I want legacy YAML fields such as `evaluators` to remain accepted as compatibility aliases, so that existing suite files keep working during the transition.
 18. As an evaluation engineer, I want `GraderConfig` (with assertions) to replace `EvaluatorConfig`, so that grading logic is modeled as a Grader containing one or more Assertions.
 19. As an evaluation engineer, I want each Grader to return a `GraderResult` containing Assertion-level results, score and pass verdict, so that I can see exactly which check failed and why.
 20. As an evaluation engineer, I want multiple assertions inside a Grader to support `all`, `any`, `weighted` and `mean` aggregation, so that I can express both strict and partial-credit rubric semantics.
 21. As an evaluation engineer, I want Task scoring to support `binary`, `weighted` and `hybrid` modes, so that grading can combine required checks with weighted quality scores.
 22. As an evaluation engineer, I want `weighted` / `hybrid` scoring to require an explicit threshold at config validation time, so that no implicit and surprising threshold is used.
-23. As an existing user, I want old `evaluators` + `required/weight/threshold` configurations to keep binary semantics, so that current behavior does not change silently.
 24. As an evaluation engineer, I want `llm_judge` rubric dimensions to be emitted as individual Assertions, so that model-based grading participates in the Assertion model and partial credit.
 25. As an evaluation engineer, I want an `outcome` Grader (state check) that evaluates the Environment's final state, so that grading is based on what the agent actually changed rather than what it claimed.
 26. As an evaluation engineer, I want a `transcript` Grader for constraints such as max turns, max tool calls, required tools and forbidden tools, so that I can grade process characteristics without brittle exact step ordering.
@@ -69,7 +66,7 @@
 38. As an evaluation engineer, I want the OTLP correlation protocol to use `trial_id`, `X-Xie-Eval-Trial-Id` and `xie_eval.trial_id` only, so that there is no lingering sample/trial ambiguity.
 39. As an evaluation engineer, I want the agent driver to receive `XIE_EVAL_TRIAL_ID`, `XIE_EVAL_TASK_ID` and `XIE_EVAL_TRIAL_INDEX`, so that drivers can correlate one Trial uniquely while still knowing the Task.
 40. As an evaluation engineer, I want act-agent to map `X-Xie-Eval-Trial-Id` to span attribute `xie_eval.trial_id`, so that real OTLP traces correlate to the correct Trial.
-41. As an evaluation engineer, I want all `sample` naming removed from domain models, database schema, CLI output, reports, CSV and correlation configuration (except legacy YAML fields), so that terminology is consistent everywhere.
+41. As an evaluation engineer, I want all `sample` naming removed from domain models, database schema, CLI output, reports, CSV and correlation configuration , so that terminology is consistent everywhere.
 42. As an evaluation engineer, I want Trials to run serially within the same Task by default, while different Tasks run concurrently, so that shared Environments are not corrupted by concurrent Trials.
 43. As an evaluation engineer, I want `concurrency.parallel_trials: true` to allow parallel Trials within a Task when the Environment supports isolation, so that performance can be optimized deliberately.
 44. As an evaluation engineer, I want the persisted schema to model trials and trial-level Grader/HITL records keyed by `(run_id, task_id, trial_index)`, so that results and assertions are queryable per Trial.
@@ -104,7 +101,6 @@
   - Persist aggregate fields: trial count, Trial pass rate, Task pass rate, pass@k/pass^k values, insufficient_trials, suite kind.
 - **Suite config / compatibility**:
   - Canonical YAML fields: `name`, `description`, `kind` (`capability|regression`, default capability), `trials`, `graders`, `scoring`, `environment`, `budget`, `concurrency`, `retries`, `alerting`, `output_dir`, `report`.
-  - Legacy `evaluators` remains accepted as an alias for `graders`; legacy `per_sample_timeout_s` accepted as alias for `per_trial_timeout_s`; existing `target` YAML key remains temporarily accepted while domain naming uses AgentHarness.
   - `scoring`: `mode: binary|weighted|hybrid` (default binary), `threshold` required for weighted/hybrid and rejected for binary if unused or simply ignored (decision: validation rejects missing threshold for weighted/hybrid; binary does not require one).
   - Grader config: `type`, `name`, `required`, `weight` (default 1.0), `threshold` (default per grader type), `assertion_mode` (`all|any|weighted|mean`, default all), optional `assertions`, `params`.
   - Task-level `metadata.graders` accepts a list containing names (references to suite-level graders) and/or inline grader definitions; inline same-name definitions override suite-level ones.
@@ -160,7 +156,7 @@
    - Prior art: `tests/test_rules.py`, `tests/test_engine.py`, `tests/test_judge.py`.
 
 **Test coverage decisions**:
-- Config compatibility: old `evaluators` + required/weight/threshold config still loads and behaves as binary; weighted/hybrid missing threshold rejected; Task metadata grader references/inline overrides resolved correctly.
+- Config validation: weighted/hybrid missing threshold rejected; Task metadata grader references/inline overrides resolved correctly.
 - Trial tests: N Trials per Task, per-task override, sequential-by-default same-Task execution and opt-in parallel, retries do not increment Trial count, clean reset ordering, failed target still observes outcome, skipped due budget.
 - Metrics tests: pass@k/pass^k with n>=k and n<k, multiple Tasks average, all-pass Task definition, insufficient_trials count, report.pass_k filtering.
 - Environment tests: lifecycle call order per Trial, noop default, outcome available to outcome Grader, cleanup called on success/failure.
@@ -176,7 +172,6 @@
 - Multi-dataset / multi-suite composition inside one EvaluationSuiteConfig.
 - Parallel execution of multiple Trials of the same Task beyond the explicit `parallel_trials` flag and Environment isolation declaration.
 - Production UI/dashboard; distributed workers; changing storage backend away from PostgreSQL.
-- Removing legacy YAML compatibility aliases (deferred to a later cleanup after real configs migrate).
 - Preserving/migrating historical evaluation data where migration is not straightforward (approved to clear if needed).
 - Deep changes to act-agent agent logic beyond correlation header/attribute/env naming.
 

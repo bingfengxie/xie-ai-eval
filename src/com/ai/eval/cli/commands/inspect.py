@@ -57,7 +57,7 @@ def cmd_show_run(args: argparse.Namespace) -> int:
 
     print(f"Run:      {run.id}")
     print(f"Task:     {run.task_name}")
-    print(f"Target:   {run.target_name}")
+    print(f"Agent harness: {run.target_name}")
     print(f"Status:   {run.status}")
     print(f"Started:  {format_time(run.started_at)}")
     print(f"Duration: {run.duration_s:.2f}s")

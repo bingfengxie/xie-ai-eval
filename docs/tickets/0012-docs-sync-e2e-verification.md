@@ -16,4 +16,4 @@
 - [x] README、技术方案文档、示例配置与术语文档同步到新 Task/Trial/Grader/Environment 模型
 - [x] 全量单测通过（xie-ai-eval 与 act-agent 相关测试）
 - [x] 真实 live eval 跑通：OTLP trial_id 关联正确、HITL 正常、Trial 指标与报告产物完整
-- [x] 除已确认的旧 YAML 字段兼容外，无 sample 命名残留
+- [x] 无 sample 命名残留

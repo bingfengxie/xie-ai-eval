@@ -180,7 +180,6 @@ output_dir: runs
 说明：
 
 - `kind: regression` 且未显式配置 `alerting.thresholds` 时，默认对 `overall_pass_rate` 使用阈值 `1.0`；`kind: capability` 默认不产生告警。
-- 仅使用规范配置字段；旧字段（`evaluators` / `target` / `per_sample_timeout_s`）已移除并会被配置校验拒绝。
 - 配置支持 `${ENV_VAR}` / `${ENV_VAR:-default}` 环境变量替换、相对路径解析、未知字段拒绝与密钥脱敏（敏感值统一打码为 `******`）。
 
 ### Grader 类型
@@ -481,7 +480,7 @@ src/com/ai/eval/
 uv run pytest
 ```
 
-覆盖领域模型、配置校验与兼容别名、数据集加载、规则 / outcome / transcript / LLM Judge Grader、断言聚合与 scoring、Multi-Trial 与 pass@k/pass^k、Environment 生命周期与 Outcome、reference solution 与 `validate-suite`、OTLP trial_id 关联、HITL 链、PostgreSQL 持久化、报告 / CSV / badcases / compare。存储测试使用 `XIE_EVAL_TEST_DATABASE_URL`（默认 `xie_eval` 库），不可达时自动跳过。
+覆盖领域模型、配置校验、数据集加载、规则 / outcome / transcript / LLM Judge Grader、断言聚合与 scoring、Multi-Trial 与 pass@k/pass^k、Environment 生命周期与 Outcome、reference solution 与 `validate-suite`、OTLP trial_id 关联、HITL 链、PostgreSQL 持久化、报告 / CSV / badcases / compare。存储测试使用 `XIE_EVAL_TEST_DATABASE_URL`（默认 `xie_eval` 库），不可达时自动跳过。
 
 ---
 

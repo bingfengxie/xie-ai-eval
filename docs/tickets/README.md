@@ -4,7 +4,7 @@
 
 | Issue | 标题 | 状态 | 文档 |
 | --- | --- | --- | --- |
-| [#2](https://github.com/bingfengxie/xie-ai-eval/issues/2) | Prefactor: expand canonical domain terminology with compatibility aliases | CLOSED | [`0002-prefactor-expand-canonical-terminology.md`](0002-prefactor-expand-canonical-terminology.md) |
+| [#2](https://github.com/bingfengxie/xie-ai-eval/issues/2) | Prefactor: expand canonical domain terminology | CLOSED | [`0002-prefactor-expand-canonical-terminology.md`](0002-prefactor-expand-canonical-terminology.md) |
 | [#3](https://github.com/bingfengxie/xie-ai-eval/issues/3) | Prefactor: migrate all call sites to canonical terminology | CLOSED | [`0003-prefactor-migrate-canonical-terminology.md`](0003-prefactor-migrate-canonical-terminology.md) |
 | [#4](https://github.com/bingfengxie/xie-ai-eval/issues/4) | Prefactor: contract legacy Python aliases and sync terminology docs | CLOSED | [`0004-prefactor-contract-legacy-aliases.md`](0004-prefactor-contract-legacy-aliases.md) |
 | [#5](https://github.com/bingfengxie/xie-ai-eval/issues/5) | Grader / Assertion model and binary / weighted / hybrid scoring | CLOSED | [`0005-grader-assertion-model-scoring.md`](0005-grader-assertion-model-scoring.md) |
