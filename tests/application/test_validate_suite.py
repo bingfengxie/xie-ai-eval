@@ -16,7 +16,6 @@ from com.ai.eval.config import (
     BudgetConfig,
     ConcurrencyConfig,
     EvaluationSuiteConfig,
-    GraderConfig,
     HttpConfig,
     RetryConfig,
     ScoringConfig,
@@ -28,16 +27,27 @@ from com.ai.eval.tasks import load_tasks
 from tests.support import FixedAgentHarness, write_jsonl
 
 
+def _task_row(task_id: str, *, reference_solution=None, **extra) -> dict:
+    row = {
+        "id": task_id,
+        "kinds": ["capability"],
+        "input": "q",
+        "expected": "ok",
+        "graders": [{"type": "state_check", "expect": {"status": "completed"}}],
+    }
+    if reference_solution is not None:
+        row["reference_solution"] = reference_solution
+    row.update(extra)
+    return row
+
+
 def test_load_tasks_reference_solution_and_rejects_non_object(tmp_path: Path) -> None:
     path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
-            {
-                "id": "t1",
-                "kinds": ["capability"],
-                "input": "capital?",
-                "expected": "Paris",
-                "reference_solution": {
+            _task_row(
+                "t1",
+                reference_solution={
                     "output": "Paris",
                     "transcript": {
                         "steps": [
@@ -52,8 +62,8 @@ def test_load_tasks_reference_solution_and_rejects_non_object(tmp_path: Path) ->
                     },
                     "outcome": {"status": "done"},
                 },
-            },
-            {"id": "t2", "kinds": ["capability"], "input": "no ref"},
+            ),
+            _task_row("t2"),
         ],
     )
     tasks = load_tasks([TasksConfig(path=str(path))], kind="capability")
@@ -81,6 +91,7 @@ def test_load_tasks_reference_solution_and_rejects_non_object(tmp_path: Path) ->
                 "id": "t1",
                 "kinds": ["capability"],
                 "input": "q",
+                "graders": [{"type": "transcript", "max_turns": 1}],
                 "reference_solution": ["not", "an", "object"],
             }
         ],
@@ -89,21 +100,15 @@ def test_load_tasks_reference_solution_and_rejects_non_object(tmp_path: Path) ->
         load_tasks([TasksConfig(path=str(bad))], kind="capability")
 
 
-def _suite_config(
-    dataset_path: Path,
-    graders: list[GraderConfig],
-    *,
-    environment_type: str = "noop",
-) -> EvaluationSuiteConfig:
+def _suite_config(tasks_path: Path, *, environment_type: str = "noop") -> EvaluationSuiteConfig:
     return EvaluationSuiteConfig(
         name="reference-suite",
         version="1.0.0",
-        tasks=[TasksConfig(path=str(dataset_path))],
+        tasks=[TasksConfig(path=str(tasks_path))],
         agent_harness=AgentHarnessConfig(
             type="http",
             http=HttpConfig(endpoint="http://127.0.0.1:1"),
         ),
-        graders=graders,
         environment={"type": environment_type},
         budget=BudgetConfig(),
         retries=RetryConfig(max_attempts=1),
@@ -119,7 +124,7 @@ async def test_validate_suite_consumes_reference_output_transcript_and_outcome(
         raise AssertionError("validate-suite must not start AgentHarness")
 
     monkeypatch.setattr(HttpAgentHarness, "__init__", must_not_build)
-    dataset_path = write_jsonl(
+    tasks_path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
             {
@@ -142,30 +147,14 @@ async def test_validate_suite_consumes_reference_output_transcript_and_outcome(
                     },
                     "outcome": {"status": "completed"},
                 },
+                "graders": [
+                    {"type": "transcript", "name": "process", "max_turns": 1},
+                    {"type": "state_check", "name": "state", "expect": {"status": "completed"}},
+                ],
             }
         ],
     )
-    grader_configs = [
-        GraderConfig(type="exact_match", name="text"),
-        GraderConfig(
-            type="transcript",
-            name="process",
-            params={"max_turns": 1, "required_tools": []},
-        ),
-        GraderConfig(
-            type="outcome",
-            name="state",
-            assertions=[
-                {
-                    "name": "completed",
-                    "params": {"type": "jsonpath", "path": "$.status", "equals": "completed"},
-                }
-            ],
-        ),
-    ]
-    config = _suite_config(
-        dataset_path, grader_configs, environment_type="must-not-build"
-    )
+    config = _suite_config(tasks_path, environment_type="must-not-build")
 
     outcome = await EvalPlatform.validate_suite(config)
 
@@ -176,8 +165,7 @@ async def test_validate_suite_consumes_reference_output_transcript_and_outcome(
     task = outcome.tasks[0]
     assert task.status == "passed"
     assert task.validated is True
-    assert [metric.metric for metric in task.metrics] == ["text", "process", "state"]
-    assert [a.name for a in task.metrics[2].assertions] == ["completed"]
+    assert [metric.metric for metric in task.metrics] == ["process", "state"]
     assert all(
         assertion.passed
         for metric in task.metrics
@@ -188,7 +176,7 @@ async def test_validate_suite_consumes_reference_output_transcript_and_outcome(
 async def test_validate_suite_reports_assertion_failure_and_invalid_reference(
     tmp_path: Path,
 ) -> None:
-    dataset_path = write_jsonl(
+    tasks_path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
             {
@@ -200,6 +188,9 @@ async def test_validate_suite_reports_assertion_failure_and_invalid_reference(
                     "output": "London",
                     "outcome": {"status": "failed"},
                 },
+                "graders": [
+                    {"type": "state_check", "name": "state", "expect": {"status": "completed"}},
+                ],
             },
             {
                 "id": "t2",
@@ -207,23 +198,11 @@ async def test_validate_suite_reports_assertion_failure_and_invalid_reference(
                 "input": "broken",
                 "expected": "ok",
                 "reference_solution": {"outcome": "not-an-object"},
+                "graders": [{"type": "transcript", "name": "process", "max_turns": 1}],
             },
         ],
     )
-    grader_configs = [
-        GraderConfig(type="exact_match", name="text"),
-        GraderConfig(
-            type="outcome",
-            name="state",
-            assertions=[
-                {
-                    "name": "completed",
-                    "params": {"type": "jsonpath", "path": "$.status", "equals": "completed"},
-                }
-            ],
-        ),
-    ]
-    outcome = await EvalPlatform.validate_suite(_suite_config(dataset_path, grader_configs))
+    outcome = await EvalPlatform.validate_suite(_suite_config(tasks_path))
 
     assert outcome.passed is False
     assert outcome.exit_code == 1
@@ -231,38 +210,22 @@ async def test_validate_suite_reports_assertion_failure_and_invalid_reference(
     assert first.status == "failed"
     assert first.validated is True
     assert all(not metric.passed for metric in first.metrics)
-    assert [
-        assertion.name
-        for metric in first.metrics
-        for assertion in metric.assertions
-        if not assertion.passed
-    ] == ["exact_match", "completed"]
     assert second.status == "failed"
     assert second.validated is False
     assert "outcome" in (second.error or "")
-    assert all(metric.passed for metric in first.metrics) is False
 
 
 async def test_validate_suite_missing_reference_skipped_unless_require_all(
     tmp_path: Path,
 ) -> None:
-    dataset_path = write_jsonl(
+    tasks_path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
-            {"id": "t1", "kinds": ["capability"], "input": "q", "expected": "ok"},
-            {
-                "id": "t2",
-                "kinds": ["capability"],
-                "input": "q2",
-                "expected": "ok",
-                "reference_solution": {"output": "ok"},
-            },
+            _task_row("t1"),
+            _task_row("t2", reference_solution={"output": "ok", "outcome": {"status": "completed"}}),
         ],
     )
-    config = _suite_config(
-        dataset_path,
-        [GraderConfig(type="exact_match", name="text")],
-    )
+    config = _suite_config(tasks_path)
 
     default = await EvalPlatform.validate_suite(config)
     assert default.exit_code == 0
@@ -288,16 +251,15 @@ def _write_cli_config(
 ) -> Path:
     for row in rows:
         row.setdefault("kinds", ["capability"])
-    dataset_path = write_jsonl(tmp_path / "tasks.jsonl", rows)
+    tasks_path = write_jsonl(tmp_path / "tasks.jsonl", rows)
     config_path = tmp_path / "suite.yaml"
     config_path.write_text(
         yaml.safe_dump(
             {
                 "name": "cli-validate-suite",
                 "version": "1.0.0",
-                "tasks": [{"path": str(dataset_path)}],
+                "tasks": [{"path": str(tasks_path)}],
                 "agent_harness": {"type": "otel"},
-                "graders": [grader or {"type": "exact_match", "name": "text"}],
             }
         ),
         encoding="utf-8",
@@ -315,7 +277,8 @@ def test_cli_validate_suite_exit_codes_and_output(
                 "id": "t1",
                 "input": "q",
                 "expected": "ok",
-                "reference_solution": {"output": "ok"},
+                "reference_solution": {"output": "ok", "outcome": {"status": "completed"}},
+                "graders": [{"type": "state_check", "name": "state", "expect": {"status": "completed"}}],
             }
         ],
     )
@@ -325,8 +288,8 @@ def test_cli_validate_suite_exit_codes_and_output(
     output = capsys.readouterr().out
     assert code == 0
     assert "Task t1: PASSED" in output
-    assert "Grader text" in output
-    assert "exact_match" in output
+    assert "Grader state" in output
+    assert "state_check" in output
     assert "Summary: 1 passed, 0 failed, 0 skipped" in output
 
     failing = _write_cli_config(
@@ -336,7 +299,8 @@ def test_cli_validate_suite_exit_codes_and_output(
                 "id": "t1",
                 "input": "q",
                 "expected": "ok",
-                "reference_solution": {"output": "wrong"},
+                "reference_solution": {"output": "ok", "outcome": {"status": "open"}},
+                "graders": [{"type": "state_check", "name": "state", "expect": {"status": "completed"}}],
             }
         ],
     )
@@ -347,11 +311,17 @@ def test_cli_validate_suite_exit_codes_and_output(
     assert code == 1
     assert "Task t1: FAILED" in output
     assert "FAIL" in output
-    assert "expected one of" in output
 
     missing = _write_cli_config(
         tmp_path / "missing",
-        [{"id": "t1", "input": "q", "expected": "ok"}],
+        [
+            {
+                "id": "t1",
+                "input": "q",
+                "expected": "ok",
+                "graders": [{"type": "transcript", "name": "process", "max_turns": 1}],
+            }
+        ],
     )
     code = main(
         ["--log-dir", str(tmp_path / "logs"), "validate-suite", "-c", str(missing)]
@@ -398,7 +368,7 @@ def test_cli_validate_suite_exit_codes_and_output(
 async def test_normal_run_ignores_reference_solution_and_marks_unvalidated(
     store: PostgresStore, tmp_path: Path, monkeypatch
 ) -> None:
-    dataset_path = write_jsonl(
+    tasks_path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
             {
@@ -406,17 +376,23 @@ async def test_normal_run_ignores_reference_solution_and_marks_unvalidated(
                 "kinds": ["capability"],
                 "input": "q1",
                 "expected": "ok",
-                "reference_solution": {"output": "WRONG"},
+                "reference_solution": {"output": "WRONG", "outcome": {"status": "completed"}},
+                "graders": [{"type": "transcript", "name": "process", "max_turns": 5}],
             },
-            {"id": "without-ref", "kinds": ["capability"], "input": "q2", "expected": "ok"},
+            {
+                "id": "without-ref",
+                "kinds": ["capability"],
+                "input": "q2",
+                "expected": "ok",
+                "graders": [{"type": "transcript", "name": "process", "max_turns": 5}],
+            },
         ],
     )
     config = EvaluationSuiteConfig(
         name="normal-run-reference",
         version="1.0.0",
-        tasks=[TasksConfig(path=str(dataset_path))],
+        tasks=[TasksConfig(path=str(tasks_path))],
         agent_harness=AgentHarnessConfig(type="otel", name="fake"),
-        graders=[GraderConfig(type="exact_match", name="text")],
         scoring=ScoringConfig(mode="binary"),
         budget=BudgetConfig(),
         retries=RetryConfig(max_attempts=1),
@@ -433,10 +409,6 @@ async def test_normal_run_ignores_reference_solution_and_marks_unvalidated(
         outcome = await platform.run_task(config, output_dir=tmp_path / "runs")
         run_id = outcome.run.id
         assert all(trial.passed for trial in outcome.trials)
-        # The reference output "WRONG" was never graded during a normal run.
-        assert all(
-            trial.metrics[0].assertions[0].passed for trial in outcome.trials
-        )
         report_md = Path(outcome.artifacts["report_md"]).read_text()
         report_html = Path(outcome.artifacts["report_html"]).read_text()
         section = report_md.split("## Unvalidated tasks")[1].split("\n## ")[0]

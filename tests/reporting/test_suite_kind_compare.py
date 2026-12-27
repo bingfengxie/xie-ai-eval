@@ -16,7 +16,6 @@ from com.ai.eval.config import (
     BudgetConfig,
     ConcurrencyConfig,
     EvaluationSuiteConfig,
-    GraderConfig,
     RetryConfig,
     ScoringConfig,
     TasksConfig,
@@ -103,7 +102,6 @@ def test_suite_kind_config_default_yaml_and_validation(tmp_path: Path) -> None:
         version="1.0.0",
         tasks=[{"path": "data.jsonl"}],
         agent_harness={"type": "otel"},
-        graders=[{"type": "contains"}],
     )
     assert config.kind == "capability"
 
@@ -116,7 +114,6 @@ def test_suite_kind_config_default_yaml_and_validation(tmp_path: Path) -> None:
                 "kind": "regression",
                 "tasks": [{"path": "data.jsonl"}],
                 "agent_harness": {"type": "otel"},
-                "graders": [{"type": "contains"}],
             }
         ),
         encoding="utf-8",
@@ -132,7 +129,6 @@ def test_suite_kind_config_default_yaml_and_validation(tmp_path: Path) -> None:
                 "kind": "smoke",
                 "tasks": [{"path": "data.jsonl"}],
                 "agent_harness": {"type": "otel"},
-                "graders": [{"type": "contains"}],
             }
         ),
         encoding="utf-8",
@@ -288,7 +284,17 @@ async def test_platform_regression_alert_and_report_artifacts(
 ) -> None:
     dataset_path = write_jsonl(
         tmp_path / "tasks.jsonl",
-        [{"id": "t1", "input": "q", "expected": "ok", "kinds": ["regression"]}],
+        [
+            {
+                "id": "t1",
+                "input": "q",
+                "expected": "ok",
+                "kinds": ["regression"],
+                "graders": [
+                    {"type": "tool_calls", "name": "answer", "required": [{"tool": "answer"}]}
+                ],
+            }
+        ],
     )
     config = EvaluationSuiteConfig(
         name="regression-suite",
@@ -296,7 +302,6 @@ async def test_platform_regression_alert_and_report_artifacts(
         kind="regression",
         tasks=[TasksConfig(path=str(dataset_path))],
         agent_harness=AgentHarnessConfig(type="otel", name="fake"),
-        graders=[GraderConfig(type="contains", name="answer", params={"expected": "ok"})],
         scoring=ScoringConfig(mode="binary"),
         budget=BudgetConfig(),
         retries=RetryConfig(max_attempts=1),

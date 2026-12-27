@@ -13,7 +13,7 @@ from com.ai.eval.reporting import (
     MetricMeta,
     build_summary,
     derive_run_status,
-    metric_metas_from_config,
+    metric_metas_from_tasks,
 )
 
 
@@ -42,7 +42,7 @@ def _result(
 
 
 def _metric(score: float, passed: bool, name: str = "answer") -> GraderResult:
-    return GraderResult(grader="contains", metric=name, score=score, passed=passed)
+    return GraderResult(grader="transcript", metric=name, score=score, passed=passed)
 
 
 def test_build_summary_counts_metrics_and_scores() -> None:
@@ -77,7 +77,7 @@ def test_build_summary_counts_metrics_and_scores() -> None:
     ]
     summary = build_summary(
         results,
-        [MetricMeta(metric="answer", grader="contains", required=True, weight=2.0)],
+        [MetricMeta(metric="answer", grader="transcript", weight=2.0)],
         started_at=100.0,
         finished_at=102.0,
     )
@@ -105,7 +105,7 @@ def test_build_summary_alerts_for_metric_and_overall() -> None:
     ]
     summary = build_summary(
         results,
-        [MetricMeta(metric="answer", grader="contains")],
+        [MetricMeta(metric="answer", grader="transcript")],
         thresholds={"answer": 0.9, "overall_pass_rate": 0.9, "missing_metric": 0.5},
     )
     assert {alert.metric for alert in summary.alerts} == {
@@ -122,7 +122,7 @@ def test_build_summary_alerts_for_metric_and_overall() -> None:
 def test_no_data_metrics_stay_zero() -> None:
     summary = build_summary(
         [_result("s1", status="error", passed=False)],
-        [MetricMeta(metric="answer", grader="contains")],
+        [MetricMeta(metric="answer", grader="transcript")],
     )
     assert summary.metrics[0].count == 0
     assert summary.metrics[0].pass_rate == 0.0
@@ -144,35 +144,47 @@ def test_derive_run_status() -> None:
     )
 
 
-def test_metric_metas_from_config() -> None:
-    metas = metric_metas_from_config(
-        [
-            GraderConfig(type="contains", name="answer", weight=2.0),
-            GraderConfig(type="llm_judge", name="quality", required=False),
-        ]
-    )
-    assert metas[0].metric == "answer"
+def test_metric_metas_derive_from_task_graders() -> None:
+    tasks = [
+        Task(
+            id="t1",
+            input="q",
+            graders=[
+                GraderConfig(type="transcript", name="answer", max_turns=1, weight=2.0),
+                GraderConfig(type="state_check", name="state", expect={"a": 1}),
+            ],
+        ),
+        Task(
+            id="t2",
+            input="q",
+            graders=[
+                GraderConfig(type="transcript", name="answer", max_turns=2),
+            ],
+        ),
+    ]
+    metas = metric_metas_from_tasks(tasks)
+    assert [meta.metric for meta in metas] == ["answer", "state"]
     assert metas[0].weight == 2.0
-    assert metas[1].required is False
-    assert metas[1].grader == "llm_judge"
+    assert metas[0].grader == "transcript"
+    assert metas[1].grader == "state_check"
 
 
 def test_build_summary_counts_assertions() -> None:
     from com.ai.eval.domain import AssertionResult
 
     metric = GraderResult(
-        grader="contains",
+        grader="transcript",
         metric="answer",
         score=0.5,
         passed=False,
         assertions=[
-            AssertionResult(name="Paris", passed=True, score=1.0),
-            AssertionResult(name="France", passed=False, score=0.0),
+            AssertionResult(name="max_turns", passed=True, score=1.0),
+            AssertionResult(name="required_tool:x", passed=False, score=0.0),
         ],
     )
     summary = build_summary(
         [_result("s1", passed=False, metrics=[metric])],
-        [MetricMeta(metric="answer", grader="contains")],
+        [MetricMeta(metric="answer", grader="transcript")],
     )
     assert summary.metrics[0].assertions_total == 2
     assert summary.metrics[0].assertions_passed == 1

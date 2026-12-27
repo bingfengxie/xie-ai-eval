@@ -18,7 +18,6 @@ from ..domain import (
 from ..errors import EvalError
 from ..execution import evaluate_metrics
 from ..graders import create_graders
-from ..graders.resolution import graders_for_task
 from ..graders.scoring import compute_weighted_score
 from ..tasks import load_tasks
 
@@ -171,7 +170,6 @@ async def validate_suite(
     solutions are skipped unless ``require_all`` is set.
     """
     tasks = load_tasks(config.tasks, kind=config.kind)
-    graders = create_graders(config.graders)
     results: list[TaskValidationResult] = []
 
     for task in tasks:
@@ -198,7 +196,7 @@ async def validate_suite(
             )
             continue
 
-        task_graders = graders_for_task(graders, task)
+        task_graders = create_graders(task.graders or [])
         metrics = await evaluate_metrics(
             task,
             agent_result,

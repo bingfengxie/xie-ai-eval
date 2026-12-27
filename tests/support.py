@@ -11,7 +11,6 @@ from com.ai.eval.agent_harness.base import AgentHarness
 from com.ai.eval.config import (
     AgentHarnessConfig,
     EvaluationSuiteConfig,
-    GraderConfig,
     TasksConfig,
 )
 from com.ai.eval.domain import (
@@ -19,7 +18,6 @@ from com.ai.eval.domain import (
     Task,
     Transcript,
 )
-from com.ai.eval.graders.base import EvalContext
 
 
 class FixedAgentHarness(AgentHarness):
@@ -42,6 +40,7 @@ class FixedAgentHarness(AgentHarness):
         delay: float = 0.0,
         tracker: dict[str, Any] | None = None,
         error: str | None = None,
+        trace: Transcript | None = None,
     ) -> None:
         self.config = AgentHarnessConfig(type="otel", name="fixed-target", otel=None)
         self.name = "fixed-target"
@@ -52,6 +51,7 @@ class FixedAgentHarness(AgentHarness):
         self.delay = delay
         self.tracker = tracker if tracker is not None else {}
         self.error = error
+        self.trace = trace
 
     async def run(self, task: Task) -> AgentRunResult:
         self.tracker["active"] = self.tracker.get("active", 0) + 1
@@ -69,7 +69,7 @@ class FixedAgentHarness(AgentHarness):
                 error=self.error,
                 total_tokens=self.tokens,
                 cost_usd=self.cost,
-                trace=Transcript(final_answer=self.output),
+                trace=self.trace or Transcript(final_answer=self.output),
             )
         finally:
             self.tracker["active"] -= 1
@@ -108,7 +108,6 @@ def make_suite_config(
     tasks_path: str | Path,
     *,
     agent_harness: AgentHarnessConfig | None = None,
-    graders: list[GraderConfig] | None = None,
     **overrides: Any,
 ) -> EvaluationSuiteConfig:
     payload: dict[str, Any] = {
@@ -116,38 +115,6 @@ def make_suite_config(
         "version": "1.0.0",
         "tasks": [TasksConfig(path=str(tasks_path))],
         "agent_harness": agent_harness or AgentHarnessConfig(type="otel", name="unit"),
-        "graders": graders or [GraderConfig(type="contains")],
     }
     payload.update(overrides)
     return EvaluationSuiteConfig.model_validate(payload)
-
-
-def make_context(
-    *,
-    output: str = "",
-    expected: Any = None,
-    config: GraderConfig | None = None,
-    metadata: dict[str, Any] | None = None,
-    trace: Transcript | None = None,
-    status: str = "success",
-    error: str | None = None,
-    outcome: dict[str, Any] | None = None,
-) -> EvalContext:
-    cfg = config or GraderConfig(type="contains")
-    task = Task(
-        id="s1",
-        kinds=["capability"],
-        input="question",
-        expected=expected,
-        metadata=metadata or {},
-    )
-    result = AgentRunResult(
-        trial_id="s1",
-        output=output,
-        trace=trace or Transcript(final_answer=output),
-        status=status,  # type: ignore[arg-type]
-        error=error,
-    )
-    return EvalContext(
-        task=task, result=result, config=cfg, outcome=outcome or {}
-    )

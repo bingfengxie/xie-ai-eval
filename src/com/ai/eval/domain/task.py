@@ -24,7 +24,7 @@ class Task(BaseModel):
     input: str
     expected: Any | None = None
     context: Any | None = None
-    graders: Any | None = None
+    graders: list[Any] = Field(default_factory=list)
     reference_solution: dict[str, Any] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 

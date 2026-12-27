@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..config import TasksConfig
+from ..config import GraderConfig, TasksConfig
 from ..domain import Task
 from ..domain.status import SuiteKind
 from ..errors import TasksError
@@ -42,7 +42,60 @@ def _read_jsonl_rows(path: Path) -> list[Any]:
     return rows
 
 
-def _to_task(row: Any, index: int, path: Path) -> Task:
+def _resolve_llm_rubric_rubric(raw: dict, base_dir: Path) -> dict:
+    """Resolve ``llm_rubric.rubric``: a relative path that points at an
+    existing file next to the tasks file is read as file content; any other
+    value is kept as inline rubric text."""
+    if raw.get("type") != "llm_rubric":
+        return raw
+    rubric = raw.get("rubric")
+    if not isinstance(rubric, str):
+        return raw
+    candidate = Path(rubric)
+    if candidate.is_absolute():
+        return raw
+    resolved = base_dir / candidate
+    if resolved.is_file():
+        try:
+            content = resolved.read_text(encoding="utf-8")
+        except OSError:
+            return raw
+        updated = dict(raw)
+        updated["rubric"] = content
+        return updated
+    return raw
+
+
+def _parse_graders(raw: Any, line_no: int, path: Path, base_dir: Path) -> list[GraderConfig]:
+    if not isinstance(raw, list) or not raw:
+        raise TasksError(
+            f"{path}: row {line_no} graders must be a non-empty list"
+        )
+    graders: list[GraderConfig] = []
+    seen: set[str] = set()
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise TasksError(
+                f"{path}: row {line_no} graders[{index}] must be an object"
+            )
+        resolved = _resolve_llm_rubric_rubric(item, base_dir)
+        try:
+            config = GraderConfig.model_validate(resolved)
+        except Exception as exc:
+            raise TasksError(
+                f"{path}: row {line_no} graders[{index}] is invalid: {exc}"
+            ) from exc
+        name = config.effective_name()
+        if name in seen:
+            raise TasksError(
+                f"{path}: row {line_no} has duplicate grader name {name!r}"
+            )
+        seen.add(name)
+        graders.append(config)
+    return graders
+
+
+def _to_task(row: Any, index: int, path: Path, base_dir: Path) -> Task:
     line_no = index + 1
     if not isinstance(row, dict):
         raise TasksError(f"{path}: row {line_no} is not an object")
@@ -91,13 +144,15 @@ def _to_task(row: Any, index: int, path: Path) -> Task:
             f"got {type(reference_solution).__name__}"
         )
 
+    graders = _parse_graders(row.get("graders"), line_no, path, base_dir)
+
     return Task(
         id=str(task_id),
         kinds=kinds,
         input=str(input_value),
         expected=row.get("expected"),
         context=row.get("context"),
-        graders=row.get("graders"),
+        graders=graders,
         reference_solution=reference_solution,
         metadata=metadata,
     )
@@ -130,7 +185,7 @@ def load_tasks(configs: list[TasksConfig], *, kind: SuiteKind) -> list[Task]:
             raise TasksError(f"task file {path} contains no tasks")
 
         for index, row in enumerate(rows):
-            task = _to_task(row, index, path)
+            task = _to_task(row, index, path, path.parent)
             if task.id in seen:
                 raise TasksError(
                     f"duplicate task id {task.id!r} in {path} and {seen[task.id]}"

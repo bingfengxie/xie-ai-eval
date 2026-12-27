@@ -26,8 +26,8 @@ from ..environments import (
     reset_environment,
 )
 from ..errors import ConfigError
+from ..graders import create_graders
 from ..graders.base import BaseGrader, EvalContext
-from ..graders.resolution import graders_for_task
 from ..graders.scoring import compute_task_score
 from ..logging_setup import reset_run_id, reset_trace_id, set_run_id, set_trace_id
 from .budget import BudgetTracker
@@ -44,7 +44,6 @@ class ExecutionEngine:
     def __init__(
         self,
         agent_harness: AgentHarness,
-        graders: list[BaseGrader],
         *,
         budget: BudgetConfig | None = None,
         retries: RetryConfig | None = None,
@@ -57,7 +56,6 @@ class ExecutionEngine:
         if trials < 1:
             raise ConfigError("trials must be >= 1")
         self.agent_harness = agent_harness
-        self.graders = graders
         self.budget_config = budget or BudgetConfig()
         self.retry_config = retries or RetryConfig()
         self.concurrency = concurrency or ConcurrencyConfig()
@@ -68,7 +66,7 @@ class ExecutionEngine:
         self.run_id = ""
 
     def _graders_for_task(self, task: Task) -> list[BaseGrader]:
-        return graders_for_task(self.graders, task)
+        return create_graders(task.graders or [])
 
     async def run(self, tasks: list[Task]) -> list[TrialResult]:
         token = set_run_id(self.run_id)

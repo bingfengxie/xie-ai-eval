@@ -1,48 +1,28 @@
-"""Grader registry."""
+"""Grader registry: map the five article-aligned Grader types to classes."""
 
 from __future__ import annotations
 
-from ..config import GraderConfig
+from ..config import GRADER_TYPES, GraderConfig, coerce_grader_config
 from ..errors import ConfigError
 from .base import BaseGrader
-from .judge import LLMJudgeGrader
-from .rules import (
-    ContainsGrader,
-    ExactMatchGrader,
-    JSONSchemaGrader,
-    NumericGrader,
-    OutcomeGrader,
-    RegexGrader,
-    RetrievalHitGrader,
-    ToolCallGrader,
-    TranscriptGrader,
-)
+from .deterministic import DeterministicTestsGrader
+from .rubric import LlmRubricGrader
+from .state_check import StateCheckGrader
+from .tool_calls import ToolCallsGrader
+from .transcript import TranscriptGrader
 
-GRADER_TYPES: dict[str, type[BaseGrader]] = {
-    "exact_match": ExactMatchGrader,
-    "contains": ContainsGrader,
-    "regex": RegexGrader,
-    "json_schema": JSONSchemaGrader,
-    "tool_call": ToolCallGrader,
-    "retrieval_hit": RetrievalHitGrader,
-    "numeric": NumericGrader,
-    "outcome": OutcomeGrader,
+_GRADER_CLASSES: dict[str, type[BaseGrader]] = {
+    "tool_calls": ToolCallsGrader,
+    "state_check": StateCheckGrader,
+    "llm_rubric": LlmRubricGrader,
     "transcript": TranscriptGrader,
-    "llm_judge": LLMJudgeGrader,
-}
-
-_ALIASES = {
-    "exact": "exact_match",
-    "match": "exact_match",
-    "judge": "llm_judge",
-    "retrieval_recall": "retrieval_hit",
+    "deterministic_tests": DeterministicTestsGrader,
 }
 
 
 def create_grader(config: GraderConfig) -> BaseGrader:
-    key = config.type.strip().lower().replace("-", "_")
-    key = _ALIASES.get(key, key)
-    grader_type = GRADER_TYPES.get(key)
+    config = coerce_grader_config(config)
+    grader_type = _GRADER_CLASSES.get(config.type)
     if grader_type is None:
         available = ", ".join(sorted(GRADER_TYPES))
         raise ConfigError(

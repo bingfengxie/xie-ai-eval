@@ -13,7 +13,6 @@ from .status import RunStatus, SuiteKind
 class MetricSummary(BaseModel):
     metric: str
     grader: str = ""
-    required: bool = True
     weight: float = 1.0
     count: int = 0
     passed: int = 0

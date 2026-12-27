@@ -30,7 +30,7 @@ from com.ai.eval.domain import (
     TrialResult,
 )
 from com.ai.eval.execution import evaluate_metrics
-from com.ai.eval.graders.rules import ContainsGrader
+from com.ai.eval.graders import create_graders
 from com.ai.eval.hitl import aggregate_hitl_state, build_hitl_chain
 from com.ai.eval.reporting import build_summary, derive_run_status
 from com.ai.eval.storage import PostgresStore
@@ -348,13 +348,13 @@ async def test_reconcile_attaches_late_resume_trace(
         version="1.0.0",
         tasks=[TasksConfig(path="/tmp/hitl.jsonl")],
         agent_harness=_collector_config(),
-        graders=[
-            GraderConfig(
-                type="contains", name="answer", params={"mode": "all"}
-            )
-        ],
     )
-    task = Task(id=trial_id, input="删除活动", expected=["已删除"])
+    task = Task(
+        id=trial_id,
+        input="删除活动",
+        expected=["已删除"],
+        graders=[GraderConfig(type="transcript", name="answer", max_turns=100)],
+    )
     pending = TrialResult(
         task=task,
         agent_harness=AgentRunResult(
@@ -599,9 +599,13 @@ async def test_reconcile_backfills_preview_for_approved(
         version="1.0.0",
         tasks=[TasksConfig(path="/tmp/hitl.jsonl")],
         agent_harness=_collector_config(),
-        graders=[GraderConfig(type="contains", name="answer")],
     )
-    task = Task(id=trial_id, input="删除活动", expected=["已删除"])
+    task = Task(
+        id=trial_id,
+        input="删除活动",
+        expected=["已删除"],
+        graders=[GraderConfig(type="transcript", name="answer", max_turns=100)],
+    )
     approved = TrialResult(
         task=task,
         agent_harness=AgentRunResult(
@@ -659,9 +663,13 @@ async def test_reconcile_expires_stale_pending(store: PostgresStore) -> None:
         version="1.0.0",
         tasks=[TasksConfig(path="/tmp/hitl.jsonl")],
         agent_harness=_collector_config(expire_after_s=1.0),
-        graders=[GraderConfig(type="contains", name="answer")],
     )
-    task = Task(id=trial_id, input="删除活动", expected=["取消"])
+    task = Task(
+        id=trial_id,
+        input="删除活动",
+        expected=["取消"],
+        graders=[GraderConfig(type="transcript", name="answer", max_turns=100)],
+    )
     pending = TrialResult(
         task=task,
         agent_harness=AgentRunResult(
@@ -698,7 +706,7 @@ async def test_reconcile_expires_stale_pending(store: PostgresStore) -> None:
         store.delete_run(run_id)
 
 
-async def test_cancelled_result_is_evaluated_by_expectation() -> None:
+async def test_cancelled_result_is_evaluated_by_grader() -> None:
     task = Task(id="s-cancel", input="删除活动", expected=["取消"])
     result = AgentRunResult(
         trial_id=task.id,
@@ -706,10 +714,10 @@ async def test_cancelled_result_is_evaluated_by_expectation() -> None:
         output="用户未确认，本次写操作已取消",
         hitl=HitlInfo(state="cancelled"),
     )
-    evaluator = ContainsGrader(
-        GraderConfig(type="contains", name="answer", params={"mode": "all"})
+    evaluators = create_graders(
+        [GraderConfig(type="transcript", name="answer", max_turns=100)]
     )
-    metrics = await evaluate_metrics(task, result, [evaluator])
+    metrics = await evaluate_metrics(task, result, evaluators)
     assert metrics[0].passed is True
     assert metrics[0].score == 1.0
 
