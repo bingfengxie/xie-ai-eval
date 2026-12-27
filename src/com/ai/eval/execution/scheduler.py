@@ -17,7 +17,7 @@ def split_tasks(tasks: list[Task], shards: int) -> list[list[Task]]:
     """Round-robin split into at most ``shards`` balanced shards.
 
     Round-robin keeps tasks ordered inside a shard while giving every shard
-    a similar amount of work even when the dataset size is not divisible.
+    a similar amount of work even when the task count is not divisible.
     """
 
     if shards < 1:

@@ -52,7 +52,7 @@ def _trial(
     metric: str = "answer",
 ) -> TrialResult:
     metric_result = GraderResult(
-        grader="contains",
+        grader="state_check",
         metric=metric,
         score=(1.0 if passed else 0.0) if score is None else score,
         passed=passed,
@@ -83,7 +83,7 @@ def _run(
 ) -> EvaluationRun:
     summary = build_summary(
         results,
-        [MetricMeta(metric="answer", grader="contains")],
+        [MetricMeta(metric="answer", grader="state_check")],
         kind=kind,
     )
     return EvaluationRun(
@@ -143,7 +143,7 @@ def test_summary_kind_and_regression_default_alert_thresholds() -> None:
         _trial("t1", 2, False),
         _trial("t2", 1, False),
     ]
-    metas = [MetricMeta(metric="answer", grader="contains")]
+    metas = [MetricMeta(metric="answer", grader="state_check")]
 
     capability = build_summary(failing, metas)
     assert capability.kind == "capability"
@@ -282,7 +282,7 @@ def test_compare_shows_each_runs_own_pass_k() -> None:
 async def test_platform_regression_alert_and_report_artifacts(
     store: PostgresStore, tmp_path: Path, monkeypatch
 ) -> None:
-    dataset_path = write_jsonl(
+    tasks_path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
             {
@@ -300,7 +300,7 @@ async def test_platform_regression_alert_and_report_artifacts(
         name="regression-suite",
         version="1.0.0",
         kind="regression",
-        tasks=[TasksConfig(path=str(dataset_path))],
+        tasks=[TasksConfig(path=str(tasks_path))],
         agent_harness=AgentHarnessConfig(type="otel", name="fake"),
         scoring=ScoringConfig(mode="binary"),
         budget=BudgetConfig(),
