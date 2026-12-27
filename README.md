@@ -159,7 +159,7 @@ output_dir: runs
 
 `state_check.expect` 作为 Outcome 的递归子集匹配：dict 按 key 子集，list 无序一对一（重复元素需要不同实际元素）；每个顶层 key 产生一条 Assertion。
 
-`llm_rubric.rubric` 既可以是相对 `tasks.jsonl` 所在目录的文件路径（加载时读取文件内容），也可以是内联文本；`assertions` 是至少一条准则，逐条产生 pass/fail Assertion，全部通过才通过。连接配置保持 OpenAI-compatible 语义：`model`（默认 `gpt-4o-mini`）、`endpoint`（默认 `https://api.openai.com/v1`）、`api_key`（字面量或环境变量名；省略时回退 `XIE_EVAL_KEY`）。
+`llm_rubric.rubric` 既可以是相对 `tasks.jsonl` 所在目录的文件路径（加载时读取文件内容），也可以是内联文本；`assertions` 是至少一条准则，逐条产生 pass/fail Assertion，全部通过才通过。连接配置保持 OpenAI-compatible 语义，由共用类 `com.ai.eval.llm.LlmConfig` 统一兜底：默认 DeepSeek（`model=deepseek-flash`、`endpoint=https://api.deepseek.com/v1`），`api_key` 默认取项目根目录 `.env` 里的 `XIE_EVAL_KEY`；`model` / `endpoint` / `api_key` 可显式覆盖，`api_key` 支持字面量或环境变量名。
 
 `deterministic_tests.required` 是去重的非空测试文件清单；Grader 调用当前 Environment 的确定性测试执行能力，逐文件产生 Assertion。不支持该能力的环境（含默认 noop）给出显式 unsupported 失败；`validate-suite` 不构建 Environment，因此对 `deterministic_tests` 显式失败。
 
@@ -341,7 +341,7 @@ uv run xie-eval reconcile --run-id <run_id> --watch
 
 `scenarios/act_agent/suites/act_agent_live.yaml` 使用 `agent_command: uv run --no-sync python scenarios/act_agent/drivers/act_agent_live_driver.py`，自动完成登录 → 建会话 → `/messages` → 审批 `/resume`，并携带 `X-Xie-Eval-Trial-Id`。驱动会在 Trial 结束后清理自己创建的会话（pending HITL 会话保留，`ACT_AGENT_KEEP_SESSION=1` 可保留调试）。
 
-**API Key 归属**：`tool_calls` / `state_check` / `transcript` / `deterministic_tests` 与 `validate-suite` 不调用 LLM；live eval 中的 LLM 请求由 act-agent 发起，使用 act-agent 的 `ACT_AGENT_LLM_API_KEY`（`act-agent/.env` 或进程环境）。xie-ai-eval 自身仅 `llm_rubric` 会调用 LLM：优先 `llm_rubric.api_key`（字面量 / 环境变量名），否则回退 `XIE_EVAL_KEY`（项目根目录 `.env` 或进程环境变量）。
+**API Key 归属**：`tool_calls` / `state_check` / `transcript` / `deterministic_tests` 与 `validate-suite` 不调用 LLM；live eval 中的 LLM 请求由 act-agent 发起，使用 act-agent 的 `ACT_AGENT_LLM_API_KEY`（`act-agent/.env` 或进程环境）。xie-ai-eval 自身仅 `llm_rubric` 会调用 LLM：所有 LLM 连接统一经 `LlmConfig` 解析，默认 DeepSeek（`https://api.deepseek.com/v1` / `deepseek-flash`），优先 `llm_rubric.api_key`（字面量 / 环境变量名），否则回退 `XIE_EVAL_KEY`（项目根目录 `.env` 或进程环境变量）。
 
 ---
 
