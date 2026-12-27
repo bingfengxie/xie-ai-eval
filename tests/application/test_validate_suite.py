@@ -15,25 +15,26 @@ from com.ai.eval.config import (
     AgentHarnessConfig,
     BudgetConfig,
     ConcurrencyConfig,
-    DatasetConfig,
     EvaluationSuiteConfig,
     GraderConfig,
     HttpConfig,
     RetryConfig,
     ScoringConfig,
+    TasksConfig,
 )
-from com.ai.eval.datasets import load_dataset
-from com.ai.eval.errors import DatasetError
+from com.ai.eval.errors import TasksError
 from com.ai.eval.storage import PostgresStore
+from com.ai.eval.tasks import load_tasks
 from tests.support import FixedAgentHarness, write_jsonl
 
 
-def test_dataset_loads_reference_solution_and_rejects_non_object(tmp_path: Path) -> None:
+def test_load_tasks_reference_solution_and_rejects_non_object(tmp_path: Path) -> None:
     path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
             {
                 "id": "t1",
+                "kinds": ["capability"],
                 "input": "capital?",
                 "expected": "Paris",
                 "reference_solution": {
@@ -52,10 +53,10 @@ def test_dataset_loads_reference_solution_and_rejects_non_object(tmp_path: Path)
                     "outcome": {"status": "done"},
                 },
             },
-            {"id": "t2", "input": "no ref"},
+            {"id": "t2", "kinds": ["capability"], "input": "no ref"},
         ],
     )
-    tasks = load_dataset(DatasetConfig(path=str(path)))
+    tasks = load_tasks([TasksConfig(path=str(path))], kind="capability")
     assert tasks[0].reference_solution == {
         "output": "Paris",
         "transcript": {
@@ -75,10 +76,17 @@ def test_dataset_loads_reference_solution_and_rejects_non_object(tmp_path: Path)
 
     bad = write_jsonl(
         tmp_path / "bad.jsonl",
-        [{"id": "t1", "input": "q", "reference_solution": ["not", "an", "object"]}],
+        [
+            {
+                "id": "t1",
+                "kinds": ["capability"],
+                "input": "q",
+                "reference_solution": ["not", "an", "object"],
+            }
+        ],
     )
-    with pytest.raises(DatasetError, match="reference_solution must be an object"):
-        load_dataset(DatasetConfig(path=str(bad)))
+    with pytest.raises(TasksError, match="reference_solution must be an object"):
+        load_tasks([TasksConfig(path=str(bad))], kind="capability")
 
 
 def _suite_config(
@@ -89,7 +97,8 @@ def _suite_config(
 ) -> EvaluationSuiteConfig:
     return EvaluationSuiteConfig(
         name="reference-suite",
-        dataset=DatasetConfig(path=str(dataset_path)),
+        version="1.0.0",
+        tasks=[TasksConfig(path=str(dataset_path))],
         agent_harness=AgentHarnessConfig(
             type="http",
             http=HttpConfig(endpoint="http://127.0.0.1:1"),
@@ -115,6 +124,7 @@ async def test_validate_suite_consumes_reference_output_transcript_and_outcome(
         [
             {
                 "id": "t1",
+                "kinds": ["capability"],
                 "input": "capital?",
                 "expected": "Paris",
                 "reference_solution": {
@@ -183,6 +193,7 @@ async def test_validate_suite_reports_assertion_failure_and_invalid_reference(
         [
             {
                 "id": "t1",
+                "kinds": ["capability"],
                 "input": "capital?",
                 "expected": "Paris",
                 "reference_solution": {
@@ -192,6 +203,7 @@ async def test_validate_suite_reports_assertion_failure_and_invalid_reference(
             },
             {
                 "id": "t2",
+                "kinds": ["capability"],
                 "input": "broken",
                 "expected": "ok",
                 "reference_solution": {"outcome": "not-an-object"},
@@ -237,9 +249,10 @@ async def test_validate_suite_missing_reference_skipped_unless_require_all(
     dataset_path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
-            {"id": "t1", "input": "q", "expected": "ok"},
+            {"id": "t1", "kinds": ["capability"], "input": "q", "expected": "ok"},
             {
                 "id": "t2",
+                "kinds": ["capability"],
                 "input": "q2",
                 "expected": "ok",
                 "reference_solution": {"output": "ok"},
@@ -273,13 +286,16 @@ def _write_cli_config(
     rows: list[dict],
     grader: dict | None = None,
 ) -> Path:
+    for row in rows:
+        row.setdefault("kinds", ["capability"])
     dataset_path = write_jsonl(tmp_path / "tasks.jsonl", rows)
     config_path = tmp_path / "suite.yaml"
     config_path.write_text(
         yaml.safe_dump(
             {
                 "name": "cli-validate-suite",
-                "dataset": {"path": str(dataset_path)},
+                "version": "1.0.0",
+                "tasks": [{"path": str(dataset_path)}],
                 "agent_harness": {"type": "otel"},
                 "graders": [grader or {"type": "exact_match", "name": "text"}],
             }
@@ -387,16 +403,18 @@ async def test_normal_run_ignores_reference_solution_and_marks_unvalidated(
         [
             {
                 "id": "with-ref",
+                "kinds": ["capability"],
                 "input": "q1",
                 "expected": "ok",
                 "reference_solution": {"output": "WRONG"},
             },
-            {"id": "without-ref", "input": "q2", "expected": "ok"},
+            {"id": "without-ref", "kinds": ["capability"], "input": "q2", "expected": "ok"},
         ],
     )
     config = EvaluationSuiteConfig(
         name="normal-run-reference",
-        dataset=DatasetConfig(path=str(dataset_path)),
+        version="1.0.0",
+        tasks=[TasksConfig(path=str(dataset_path))],
         agent_harness=AgentHarnessConfig(type="otel", name="fake"),
         graders=[GraderConfig(type="exact_match", name="text")],
         scoring=ScoringConfig(mode="binary"),

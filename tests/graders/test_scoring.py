@@ -135,7 +135,8 @@ def test_scoring_config_validation() -> None:
 def test_suite_yaml_scoring_validation(tmp_path) -> None:
     base = """
 name: scoring-suite
-dataset: {path: data.jsonl}
+version: "1.0.0"
+tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
 graders: [{type: contains}]
 """

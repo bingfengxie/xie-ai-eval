@@ -78,6 +78,7 @@ class EvaluationRun(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
     summary: RunSummary | None = None
     error: str | None = None
+    suite_version: str | None = None
 
     @property
     def duration_s(self) -> float:

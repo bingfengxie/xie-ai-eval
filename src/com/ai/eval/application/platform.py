@@ -11,7 +11,6 @@ from typing import Any
 from ..agent_harness import build_agent_harness
 from ..agent_harness.otel_harness import result_from_trace
 from ..config import EvaluationSuiteConfig, redact_config
-from ..datasets import dataset_fingerprint, load_dataset
 from ..domain import EvaluationRun, HitlInfo, TrialResult
 from ..environments import build_environment
 from ..errors import EvalError
@@ -57,6 +56,7 @@ from ..reporting import (
     export_badcases as build_badcases,
 )
 from ..storage import PostgresStore, RunStore, resolve_dsn
+from ..tasks import load_tasks, tasks_fingerprint
 from . import validation
 from .notifications import WebhookSender, default_webhook_sender, notify_webhook
 from .outcome import RunOutcome
@@ -129,15 +129,15 @@ class EvalPlatform:
         write_reports: bool = True,
     ) -> RunOutcome:
         logger.info(
-            "run request received run_id=%s suite=%s agent_harness_type=%s dataset=%s",
+            "run request received run_id=%s suite=%s agent_harness_type=%s tasks=%d",
             run_id,
             config.name,
             config.agent_harness.type,
-            config.dataset.path,
+            len(config.tasks),
         )
-        tasks = load_dataset(config.dataset)
+        tasks = load_tasks(config.tasks, kind=config.kind)
         logger.info(
-            "dataset loaded run_id=%s suite=%s tasks=%d",
+            "tasks loaded run_id=%s suite=%s tasks=%d",
             run_id,
             config.name,
             len(tasks),
@@ -152,8 +152,8 @@ class EvalPlatform:
         stored_config = redact_config(config.model_dump(mode="json"))
         if output_dir is not None:
             stored_config["output_dir"] = str(Path(output_dir).expanduser().resolve())
-        stored_config["_dataset"] = {
-            "fingerprint": dataset_fingerprint(tasks),
+        stored_config["_tasks"] = {
+            "fingerprint": tasks_fingerprint(tasks),
             "tasks": len(tasks),
         }
         run = EvaluationRun(
@@ -163,6 +163,7 @@ class EvalPlatform:
             status="running",
             started_at=started_at,
             config=stored_config,
+            suite_version=config.version,
         )
         await asyncio.to_thread(self.store.upsert_run, run)
         logger.info(
@@ -181,7 +182,7 @@ class EvalPlatform:
             concurrency=config.concurrency,
             progress=progress,
             scoring=config.scoring,
-            trials=config.trials,
+            trials=config.trials.passK,
             environment=environment,
         )
         engine.run_id = run_id

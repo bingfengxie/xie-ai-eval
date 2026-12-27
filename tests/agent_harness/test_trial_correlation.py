@@ -243,9 +243,9 @@ class _DriverServer:
                 elif self.path.endswith("/messages"):
                     outer.message_headers = {k.lower(): v for k, v in self.headers.items()}
                     body = (
-                        'event: start\ndata: {"session_id": "sess-1", "thread_id": "thread-1"}\n\n'
-                        'event: done\ndata: {"status": "idle"}\n\n'
-                    ).encode()
+                        b'event: start\ndata: {"session_id": "sess-1", "thread_id": "thread-1"}\n\n'
+                        b'event: done\ndata: {"status": "idle"}\n\n'
+                    )
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.send_header("Content-Length", str(len(body)))

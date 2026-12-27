@@ -13,12 +13,12 @@ from com.ai.eval.config import (
     AgentHarnessConfig,
     BudgetConfig,
     ConcurrencyConfig,
-    DatasetConfig,
     EnvironmentConfig,
     EvaluationSuiteConfig,
     GraderConfig,
     RetryConfig,
     ScoringConfig,
+    TasksConfig,
 )
 from com.ai.eval.domain import (
     AgentRunResult,
@@ -445,8 +445,8 @@ async def test_platform_integrates_outcome_and_transcript_graders(
     dataset_path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
-            {"id": "t1", "input": "q1"},
-            {"id": "t2", "input": "q2"},
+            {"id": "t1", "kinds": ["capability"], "input": "q1"},
+            {"id": "t2", "kinds": ["capability"], "input": "q2"},
         ],
     )
     outcomes = {
@@ -474,7 +474,8 @@ async def test_platform_integrates_outcome_and_transcript_graders(
     }
     config = EvaluationSuiteConfig(
         name="outcome-transcript-suite",
-        dataset=DatasetConfig(path=str(dataset_path)),
+        version="1.0.0",
+        tasks=[TasksConfig(path=str(dataset_path))],
         agent_harness=AgentHarnessConfig(type="otel", name="fake"),
         graders=[
             GraderConfig(

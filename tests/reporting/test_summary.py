@@ -4,10 +4,10 @@ import pytest
 
 from com.ai.eval.config import GraderConfig
 from com.ai.eval.domain import (
-    Task,
-    GraderResult,
-    TrialResult,
     AgentRunResult,
+    GraderResult,
+    Task,
+    TrialResult,
 )
 from com.ai.eval.reporting import (
     MetricMeta,

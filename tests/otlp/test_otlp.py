@@ -12,16 +12,16 @@ import uuid
 import httpx
 import pytest
 
+from com.ai.eval.agent_harness.registry import build_agent_harness
 from com.ai.eval.config import (
+    AgentHarnessConfig,
     OtelConfig,
     OtelCorrelationConfig,
     OtelReceiverConfig,
-    AgentHarnessConfig,
 )
 from com.ai.eval.domain import Task
 from com.ai.eval.otlp import OtlpReceiver, decode_otlp
 from com.ai.eval.storage import PostgresStore
-from com.ai.eval.agent_harness.registry import build_agent_harness
 
 
 def _unique(prefix: str) -> str:

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
 from com.ai.eval.agent_harness.base import AgentHarness
 from com.ai.eval.config import (
     ConcurrencyConfig,
@@ -14,10 +12,9 @@ from com.ai.eval.config import (
     ScoringConfig,
 )
 from com.ai.eval.domain import AgentRunResult, Task, Transcript
-from com.ai.eval.errors import ConfigError
 from com.ai.eval.execution.engine import ExecutionEngine
 from com.ai.eval.graders import create_graders
-from tests.support import FixedAgentHarness, FlakyAgentHarness
+from tests.support import FlakyAgentHarness
 
 
 class ScriptedHarness(AgentHarness):
@@ -84,8 +81,8 @@ async def test_trials_config_expands_task_and_assigns_identity() -> None:
     assert all(r.passed for r in results)
 
 
-async def test_task_metadata_trials_override_and_ordering() -> None:
-    harness = ScriptedHarness(["ok"] * 4)
+async def test_task_metadata_trials_is_ignored() -> None:
+    harness = ScriptedHarness(["ok"] * 3)
     engine = _engine(harness, trials=1)
     tasks = [
         Task(id="t1", input="q", expected="ok", metadata={"trials": 2}),
@@ -95,18 +92,9 @@ async def test_task_metadata_trials_override_and_ordering() -> None:
     results = await engine.run(tasks)
     assert [r.trial_id for r in results] == [
         "t1#trial-1",
-        "t1#trial-2",
         "t2#trial-1",
         "t3#trial-1",
     ]
-
-
-async def test_invalid_task_trials_override_is_rejected() -> None:
-    engine = _engine(ScriptedHarness(["ok"]), trials=1)
-    with pytest.raises(ConfigError, match="trials"):
-        await engine.run(
-            [Task(id="t1", input="q", expected="ok", metadata={"trials": 0})]
-        )
 
 
 async def test_trials_serial_by_default_and_parallel_when_configured() -> None:

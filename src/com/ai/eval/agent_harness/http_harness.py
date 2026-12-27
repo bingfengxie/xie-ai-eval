@@ -28,14 +28,12 @@ from __future__ import annotations
 
 import time
 import uuid
-from string import Template
 from typing import Any
 
 import httpx
 
-from ..domain import Task, AgentRunResult, Transcript
+from ..domain import AgentRunResult, Task, Transcript
 from .base import AgentHarness, current_trial_id
-
 
 _VAR_REPLACEMENTS = ("${input}", "${trial_id}", "${task_id}")
 

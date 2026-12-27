@@ -12,6 +12,7 @@ from .formatting import (
     metric_value,
     optional_pct,
     pct,
+    run_pass_k,
     score,
     trial_mean_score,
     truncate_text,
@@ -82,13 +83,15 @@ def _delta(baseline: float | None, candidate: float | None) -> float | None:
 
 
 def _pass_metric_rows(
+    baseline: EvaluationRun,
     baseline_results: list[TrialResult],
+    candidate: EvaluationRun,
     candidate_results: list[TrialResult],
 ) -> list[dict[str, Any]]:
-    max_k = max(
-        max((len(group) for group in _group_by_task(baseline_results).values()), default=0),
-        max((len(group) for group in _group_by_task(candidate_results).values()), default=0),
-    )
+    base_k = run_pass_k(baseline)
+    cand_k = run_pass_k(candidate)
+    ks = sorted({base_k, cand_k})
+    max_k = max(ks)
     if max_k == 0:
         return []
     baseline_metrics = compute_pass_metrics(baseline_results, max_k=max_k)
@@ -96,7 +99,7 @@ def _pass_metric_rows(
     base_by_k = {item.k: item for item in baseline_metrics.pass_metrics}
     cand_by_k = {item.k: item for item in candidate_metrics.pass_metrics}
     rows: list[dict[str, Any]] = []
-    for k in range(1, max_k + 1):
+    for k in ks:
         base = base_by_k.get(k)
         cand = cand_by_k.get(k)
         base_at = base.pass_at_k if base else None
@@ -311,7 +314,9 @@ def compare_runs(
     )
     baseline_score = baseline_summary.overall_score if baseline_summary else 0.0
     candidate_score = candidate_summary.overall_score if candidate_summary else 0.0
-    pass_metrics = _pass_metric_rows(baseline_results, candidate_results)
+    pass_metrics = _pass_metric_rows(
+        baseline, baseline_results, candidate, candidate_results
+    )
 
     return {
         "baseline": {

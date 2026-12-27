@@ -52,7 +52,7 @@ def resolve_task_graders(
             if "type" in payload:
                 try:
                     config = GraderConfig.model_validate(payload)
-                except Exception as exc:  # noqa: BLE001 - normalize to ConfigError
+                except Exception as exc:
                     raise ConfigError(
                         f"invalid inline grader in task metadata.graders: {exc}"
                     ) from exc
@@ -76,7 +76,7 @@ def resolve_task_graders(
                 merged.update(payload)
                 try:
                     config = GraderConfig.model_validate(merged)
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     raise ConfigError(
                         f"invalid grader override in task metadata.graders: {exc}"
                     ) from exc

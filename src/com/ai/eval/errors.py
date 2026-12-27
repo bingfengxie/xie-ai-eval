@@ -11,8 +11,8 @@ class ConfigError(EvalError):
     """Invalid or missing task configuration."""
 
 
-class DatasetError(EvalError):
-    """Invalid or unreadable evaluation dataset."""
+class TasksError(EvalError):
+    """Invalid or unreadable evaluation task file."""
 
 
 class AgentHarnessError(EvalError):

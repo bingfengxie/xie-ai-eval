@@ -19,17 +19,15 @@ class _StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
 
-class DatasetConfig(_StrictModel):
+class TasksConfig(_StrictModel):
+    """A reference to one standard-format ``tasks.jsonl`` file.
+
+    Only ``path`` is supported; the file is resolved relative to the suite
+    configuration directory by the loader.  Legacy dataset options such as
+    ``field_map`` / ``format`` / ``limit`` / ``encoding`` are rejected.
+    """
+
     path: str
-    format: Literal["jsonl", "json", "yaml"] | None = None
-    limit: int | None = Field(default=None, ge=1)
-    id_field: str = "id"
-    input_field: str = "input"
-    expected_field: str = "expected"
-    context_field: str = "context"
-    metadata_field: str = "metadata"
-    reference_solution_field: str = "reference_solution"
-    encoding: str = "utf-8"
 
 
 class BudgetConfig(_StrictModel):
@@ -292,16 +290,19 @@ class EnvironmentConfig(_StrictModel):
         return value.strip()
 
 
-class ReportConfig(_StrictModel):
-    pass_k: list[int] = Field(default_factory=list)
+class TrialsConfig(_StrictModel):
+    """Suite-level Trial count and the single pass@k / pass^k reporting k."""
 
-    @field_validator("pass_k")
+    passK: int = Field(default=1, ge=1)
+
+    @field_validator("passK", mode="before")
     @classmethod
-    def _positive_pass_k(cls, value: list[int]) -> list[int]:
-        for item in value:
-            if int(item) < 1:
-                raise ValueError("report.pass_k values must be >= 1")
-        return [int(item) for item in value]
+    def _reject_bool(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            # Pydantic turns this into a ValidationError; ValueError is the
+            # correct signal for a validator (not TypeError).
+            raise ValueError("trials.passK must be an integer >= 1")  # noqa: TRY004
+        return value
 
 
 class EvaluationSuiteConfig(_StrictModel):
@@ -309,8 +310,9 @@ class EvaluationSuiteConfig(_StrictModel):
 
     name: str
     description: str = ""
+    version: str
     kind: SuiteKind = "capability"
-    dataset: DatasetConfig
+    tasks: list[TasksConfig] = Field(min_length=1)
     agent_harness: AgentHarnessConfig
     graders: list[GraderConfig] = Field(min_length=1)
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
@@ -318,13 +320,18 @@ class EvaluationSuiteConfig(_StrictModel):
     concurrency: ConcurrencyConfig = Field(default_factory=ConcurrencyConfig)
     alerting: AlertingConfig = Field(default_factory=AlertingConfig)
     scoring: ScoringConfig = Field(default_factory=ScoringConfig)
-    trials: int = Field(default=1, ge=1)
+    trials: TrialsConfig = Field(default_factory=TrialsConfig)
     environment: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
-    report: ReportConfig = Field(default_factory=ReportConfig)
     output_dir: str = "runs"
     priority: int = Field(default=5, ge=0, le=100)
-    tags: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("version", mode="before")
+    @classmethod
+    def _version_must_be_non_empty_string(cls, value: Any) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("version must be a non-empty string")
+        return value.strip()
 
     @model_validator(mode="after")
     def _unique_grader_names(self) -> EvaluationSuiteConfig:

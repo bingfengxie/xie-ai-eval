@@ -24,8 +24,9 @@ def test_load_yaml_expands_env_and_resolves_paths(tmp_path: Path, monkeypatch) -
         tmp_path / "task.yaml",
         """
 name: eval-${TASK_SUFFIX}
-dataset:
-  path: data.jsonl
+version: "1.0.0"
+tasks:
+  - path: data.jsonl
 agent_harness:
   type: otel
   otel: {service_name: my-agent}
@@ -36,7 +37,7 @@ output_dir: out
     )
     config = load_suite_config(config_path)
     assert config.name == "eval-prod"
-    assert config.dataset.path == str((tmp_path / "data.jsonl").resolve())
+    assert config.tasks[0].path == str((tmp_path / "data.jsonl").resolve())
     assert Path(config.output_dir) == (tmp_path / "out").resolve()
 
 
@@ -46,7 +47,8 @@ def test_env_default_value(tmp_path: Path, monkeypatch) -> None:
         tmp_path / "task.yaml",
         """
 name: "${ABSENT_VALUE:-fallback-name}"
-dataset: {path: data.jsonl}
+version: "1.0.0"
+tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
 graders: [{type: contains}]
 """,
@@ -60,7 +62,8 @@ def test_missing_env_raises(tmp_path: Path, monkeypatch) -> None:
         tmp_path / "task.yaml",
         """
 name: "${DEFINITELY_MISSING}"
-dataset: {path: data.jsonl}
+version: "1.0.0"
+tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
 graders: [{type: contains}]
 """,
@@ -74,7 +77,8 @@ def test_unknown_top_level_key_rejected(tmp_path: Path) -> None:
         tmp_path / "task.yaml",
         """
 name: bad
-dataset: {path: data.jsonl}
+version: "1.0.0"
+tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
 graders: [{type: contains}]
 typo_field: true
@@ -89,7 +93,8 @@ def test_duplicate_grader_names_rejected(tmp_path: Path) -> None:
         tmp_path / "task.yaml",
         """
 name: dup
-dataset: {path: data.jsonl}
+version: "1.0.0"
+tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
 graders:
   - {type: contains}
@@ -115,14 +120,15 @@ def test_load_from_dict_resolves_relative_paths(tmp_path: Path) -> None:
     config = load_suite_config_from_dict(
         {
             "name": "dict-task",
-            "dataset": {"path": "data.jsonl"},
+            "version": "1.0.0",
+            "tasks": [{"path": "data.jsonl"}],
             "agent_harness": {"type": "otel"},
             "graders": [{"type": "contains"}],
             "output_dir": "artifacts",
         },
         base_dir=tmp_path,
     )
-    assert config.dataset.path == str((tmp_path / "data.jsonl").resolve())
+    assert config.tasks[0].path == str((tmp_path / "data.jsonl").resolve())
     assert Path(config.output_dir) == (tmp_path / "artifacts").resolve()
 
 
@@ -131,7 +137,8 @@ def test_budget_validation(tmp_path: Path) -> None:
         tmp_path / "task.yaml",
         """
 name: bad-budget
-dataset: {path: data.jsonl}
+version: "1.0.0"
+tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
 graders: [{type: contains}]
 budget: {max_tokens: -5}
