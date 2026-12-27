@@ -14,15 +14,18 @@ from com.ai.eval.config import (
     BudgetConfig,
     ConcurrencyConfig,
     EvaluationSuiteConfig,
-    GraderConfig,
     RetryConfig,
     ScoringConfig,
     TasksConfig,
     TrialsConfig,
 )
-from com.ai.eval.domain import AgentRunResult, Task, Transcript
+from com.ai.eval.domain import AgentRunResult, Task, Transcript, TranscriptStep
 from com.ai.eval.storage import PostgresStore
 from tests.support import write_jsonl
+
+
+def _tool_step(name: str) -> TranscriptStep:
+    return TranscriptStep(step_id=f"tool-{name}", kind="TOOL", name=name)
 
 
 class ScheduledHarness(AgentHarness):
@@ -34,11 +37,12 @@ class ScheduledHarness(AgentHarness):
     async def run(self, task: Task) -> AgentRunResult:
         queue = self.outputs.get(task.id) or ["ok"]
         output = queue.pop(0) if queue else "ok"
+        steps = [_tool_step("answer")] if output == "ok" else []
         return AgentRunResult(
             trial_id=task.id,
             output=output,
             status="success",
-            trace=Transcript(final_answer=output),
+            trace=Transcript(final_answer=output, steps=steps),
         )
 
 
@@ -48,8 +52,24 @@ async def test_platform_runs_trials_and_persists_metrics_and_artifacts(
     tasks_path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
-            {"id": "t1", "input": "q1", "expected": "ok", "kinds": ["capability"]},
-            {"id": "t2", "input": "q2", "expected": "ok", "kinds": ["capability"]},
+            {
+                "id": "t1",
+                "input": "q1",
+                "expected": "ok",
+                "kinds": ["capability"],
+                "graders": [
+                    {"type": "tool_calls", "name": "answer", "required": [{"tool": "answer"}]}
+                ],
+            },
+            {
+                "id": "t2",
+                "input": "q2",
+                "expected": "ok",
+                "kinds": ["capability"],
+                "graders": [
+                    {"type": "tool_calls", "name": "answer", "required": [{"tool": "answer"}]}
+                ],
+            },
         ],
     )
     harness = ScheduledHarness(
@@ -60,14 +80,6 @@ async def test_platform_runs_trials_and_persists_metrics_and_artifacts(
         version="1.2.3",
         tasks=[TasksConfig(path=str(tasks_path))],
         agent_harness=AgentHarnessConfig(type="otel", name="fake"),
-        graders=[
-            GraderConfig(
-                type="contains",
-                name="answer",
-                required=True,
-                params={"expected": "ok"},
-            )
-        ],
         scoring=ScoringConfig(mode="binary"),
         trials=TrialsConfig(passK=2),
         budget=BudgetConfig(),
@@ -117,7 +129,7 @@ async def test_platform_runs_trials_and_persists_metrics_and_artifacts(
             "t2#trial-1",
             "t2#trial-2",
         ]
-        assert persisted_trials[0].metrics[0].assertions[0].name == "ok"
+        assert persisted_trials[0].metrics[0].assertions[0].name == "tool:answer"
 
         artifacts = outcome.artifacts
         assert "trials_csv" in artifacts

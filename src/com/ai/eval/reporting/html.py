@@ -101,7 +101,6 @@ def render_html(run: EvaluationRun, results: list[TrialResult]) -> str:
         "<tr>"
         f"<td>{html_escape(metric.metric)}</td>"
         f"<td>{html_escape(metric.grader)}</td>"
-        f"<td>{'yes' if metric.required else 'no'}</td>"
         f"<td>{metric.count}</td>"
         f"<td>{metric.passed}</td>"
         f"<td>{pct(metric.pass_rate)}</td>"
@@ -224,7 +223,7 @@ def render_html(run: EvaluationRun, results: list[TrialResult]) -> str:
 {alert_html}
 {unvalidated_html}
 <h2>Metrics</h2>
-<table><thead><tr><th>Metric</th><th>Grader</th><th>Required</th><th>Trials</th>
+<table><thead><tr><th>Metric</th><th>Grader</th><th>Trials</th>
 <th>Passed</th><th>Pass rate</th><th>Mean score</th><th>Assertions</th></tr></thead>
 <tbody>{metric_rows}</tbody></table>
 {pass_html}

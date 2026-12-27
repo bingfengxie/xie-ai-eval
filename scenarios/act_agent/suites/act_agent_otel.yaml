@@ -42,19 +42,6 @@ agent_harness:
     wait_timeout_s: 60
     poll_interval_s: 0.2
 
-graders:
-  - type: tool_call
-    name: activity_created
-    required: true
-    params:
-      mode: all
-  - type: contains
-    name: final_answer_fields
-    required: true
-    params:
-      mode: all
-      case_sensitive: false
-
 trials:
   passK: 1
 

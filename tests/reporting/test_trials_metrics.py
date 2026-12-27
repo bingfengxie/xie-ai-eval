@@ -46,7 +46,6 @@ def test_config_trials_pass_k_and_parallel_trials(tmp_path) -> None:
         version="1.0.0",
         tasks=[{"path": "data.jsonl"}],
         agent_harness={"type": "otel"},
-        graders=[{"type": "contains"}],
     )
     assert config.trials.passK == 1
     assert config.concurrency.parallel_trials is False
@@ -58,7 +57,6 @@ name: multi
 version: "1.0.0"
 tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
-graders: [{type: contains}]
 trials: {passK: 3}
 concurrency: {parallel_trials: true, max_concurrency: 4}
 """,
@@ -75,7 +73,6 @@ name: bad
 version: "1.0.0"
 tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
-graders: [{type: contains}]
 trials: {passK: 0}
 """,
         encoding="utf-8",
@@ -90,7 +87,6 @@ name: bad
 version: "1.0.0"
 tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
-graders: [{type: contains}]
 trials: 3
 """,
         encoding="utf-8",

@@ -22,7 +22,6 @@ from ..execution import (
     evaluate_metrics,
 )
 from ..graders import create_graders
-from ..graders.resolution import graders_for_task
 from ..graders.scoring import compute_task_score
 from ..hitl import (
     aggregate_hitl_state,
@@ -40,7 +39,7 @@ from ..logging_setup import (
 from ..reporting import (
     build_summary,
     derive_run_status,
-    metric_metas_from_config,
+    metric_metas_from_tasks,
     render_html,
     render_markdown,
     render_metrics_csv,
@@ -143,7 +142,6 @@ class EvalPlatform:
             len(tasks),
         )
         agent_harness = build_agent_harness(config.agent_harness, store=self.store)
-        graders = create_graders(config.graders)
         environment = build_environment(config.environment, store=self.store)
 
         if hasattr(agent_harness, "run_id"):
@@ -176,7 +174,6 @@ class EvalPlatform:
 
         engine = ExecutionEngine(
             agent_harness,
-            graders,
             budget=config.budget,
             retries=config.retries,
             concurrency=config.concurrency,
@@ -220,7 +217,7 @@ class EvalPlatform:
             finished_at = time.time()
             summary = build_summary(
                 results,
-                metric_metas_from_config(config.graders),
+                metric_metas_from_tasks(tasks),
                 thresholds=config.alerting.thresholds,
                 kind=config.kind,
                 started_at=started_at,
@@ -460,7 +457,6 @@ class EvalPlatform:
                 if correlation is not None
                 else 86400.0
             )
-            graders = create_graders(config.graders)
             results = await asyncio.to_thread(
                 self.store.get_trial_results, run.id
             )
@@ -526,7 +522,7 @@ class EvalPlatform:
                             agent_name=run.target_name,
                             hitl_chain=chain,
                         )
-                        task_graders = graders_for_task(graders, result.task)
+                        task_graders = create_graders(result.task.graders or [])
                         metrics = await evaluate_metrics(
                             result.task,
                             new_agent_run,
@@ -618,7 +614,7 @@ class EvalPlatform:
                 finished_at = time.time()
                 summary = build_summary(
                     results,
-                    metric_metas_from_config(config.graders),
+                    metric_metas_from_tasks([result.task for result in results]),
                     thresholds=config.alerting.thresholds,
                     kind=config.kind,
                     started_at=(

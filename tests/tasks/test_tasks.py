@@ -19,18 +19,35 @@ def _load(path: Path, *, kind: str = "capability"):
     return load_tasks([TasksConfig(path=str(path))], kind=kind)
 
 
+def _row(task_id: str, *, kinds: list[str] | None = None, **extra) -> dict:
+    row = {
+        "id": task_id,
+        "input": "q",
+        "kinds": kinds or ["capability"],
+        "graders": [{"type": "state_check", "expect": {"status": "done"}}],
+    }
+    row.update(extra)
+    return row
+
+
 def test_loads_standard_jsonl_ignoring_key_order(tmp_path: Path) -> None:
     path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
             {
                 "metadata": {"x": 1},
+                "graders": [{"type": "transcript", "max_turns": 2}],
                 "id": "a",
                 "input": "hello",
                 "expected": "world",
                 "kinds": ["capability"],
             },
-            {"id": "b", "input": "no id", "kinds": ["regression"]},
+            {
+                "id": "b",
+                "input": "no id",
+                "kinds": ["regression"],
+                "graders": [{"type": "transcript", "max_turns": 2}],
+            },
         ],
     )
     tasks = load_tasks(
@@ -69,9 +86,9 @@ def test_kind_filtering_selects_matching_tasks(tmp_path: Path) -> None:
     path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
-            {"id": "cap", "input": "q", "kinds": ["capability"]},
-            {"id": "reg", "input": "q", "kinds": ["regression"]},
-            {"id": "both", "input": "q", "kinds": ["capability", "regression"]},
+            _row("cap", kinds=["capability"]),
+            _row("reg", kinds=["regression"]),
+            _row("both", kinds=["capability", "regression"]),
         ],
     )
     assert [t.id for t in _load(path, kind="capability")] == ["cap", "both"]
@@ -81,7 +98,7 @@ def test_kind_filtering_selects_matching_tasks(tmp_path: Path) -> None:
 def test_kind_filtering_to_zero_tasks_fails_with_kind_message(tmp_path: Path) -> None:
     path = write_jsonl(
         tmp_path / "tasks.jsonl",
-        [{"id": "cap", "input": "q", "kinds": ["capability"]}],
+        [_row("cap", kinds=["capability"])],
     )
     with pytest.raises(TasksError, match="kind"):
         _load(path, kind="regression")
@@ -90,14 +107,8 @@ def test_kind_filtering_to_zero_tasks_fails_with_kind_message(tmp_path: Path) ->
 def test_duplicate_task_ids_across_files_reports_conflict_and_sources(
     tmp_path: Path,
 ) -> None:
-    first = write_jsonl(
-        tmp_path / "a.jsonl",
-        [{"id": "dup", "input": "q", "kinds": ["capability"]}],
-    )
-    second = write_jsonl(
-        tmp_path / "b.jsonl",
-        [{"id": "dup", "input": "q", "kinds": ["capability"]}],
-    )
+    first = write_jsonl(tmp_path / "a.jsonl", [_row("dup")])
+    second = write_jsonl(tmp_path / "b.jsonl", [_row("dup")])
     with pytest.raises(TasksError, match="dup") as excinfo:
         load_tasks(
             [TasksConfig(path=str(first)), TasksConfig(path=str(second))],
@@ -179,15 +190,146 @@ def test_reference_solution_and_graders_preserved(tmp_path: Path) -> None:
                 "input": "q",
                 "kinds": ["capability"],
                 "reference_solution": {"output": "ok"},
-                "graders": [{"type": "contains"}],
+                "graders": [{"type": "state_check", "expect": {"status": "done"}}],
                 "context": ["ctx"],
             }
         ],
     )
     task = _load(path)[0]
     assert task.reference_solution == {"output": "ok"}
-    assert task.graders == [{"type": "contains"}]
+    assert [grader.type for grader in task.graders] == ["state_check"]
     assert task.context == ["ctx"]
+
+
+def test_graders_required_non_empty(tmp_path: Path) -> None:
+    for graders in [None, []]:
+        path = write_jsonl(
+            tmp_path / "tasks.jsonl",
+            [_row("a", graders=graders)],
+        )
+        with pytest.raises(TasksError, match="graders must be a non-empty list"):
+            _load(path)
+
+
+def test_duplicate_grader_names_rejected(tmp_path: Path) -> None:
+    path = write_jsonl(
+        tmp_path / "tasks.jsonl",
+        [
+            _row(
+                "a",
+                graders=[
+                    {"type": "transcript", "max_turns": 1},
+                    {"type": "state_check", "name": "transcript", "expect": {"x": 1}},
+                ],
+            )
+        ],
+    )
+    with pytest.raises(TasksError, match="duplicate grader name"):
+        _load(path)
+
+
+def test_unknown_grader_type_rejected(tmp_path: Path) -> None:
+    path = write_jsonl(
+        tmp_path / "tasks.jsonl",
+        [_row("a", graders=[{"type": "contains"}])],
+    )
+    with pytest.raises(TasksError, match="unknown grader type"):
+        _load(path)
+
+
+def test_legacy_grader_types_rejected(tmp_path: Path) -> None:
+    for legacy in [
+        "exact_match",
+        "regex",
+        "json_schema",
+        "numeric",
+        "retrieval_hit",
+        "tool_call",
+        "outcome",
+        "llm_judge",
+    ]:
+        path = write_jsonl(
+            tmp_path / f"{legacy}.jsonl",
+            [_row("a", graders=[{"type": legacy}])],
+        )
+        with pytest.raises(TasksError, match="unknown grader type"):
+            _load(path)
+
+
+def test_all_five_grader_types_load(tmp_path: Path) -> None:
+    path = write_jsonl(
+        tmp_path / "tasks.jsonl",
+        [
+            _row(
+                "a",
+                graders=[
+                    {"type": "tool_calls", "required": [{"tool": "calc"}]},
+                    {"type": "state_check", "expect": {"status": "done"}},
+                    {
+                        "type": "llm_rubric",
+                        "rubric": "inline rubric",
+                        "assertions": ["ok"],
+                    },
+                    {"type": "transcript", "max_turns": 3},
+                    {
+                        "type": "deterministic_tests",
+                        "required": ["test_a.py", "test_b.py"],
+                    },
+                ],
+            )
+        ],
+    )
+    task = _load(path)[0]
+    assert [grader.type for grader in task.graders] == [
+        "tool_calls",
+        "state_check",
+        "llm_rubric",
+        "transcript",
+        "deterministic_tests",
+    ]
+
+
+def test_llm_rubric_resolves_relative_rubric_file(tmp_path: Path) -> None:
+    rubric_dir = tmp_path / "prompts"
+    rubric_dir.mkdir(parents=True)
+    (rubric_dir / "quality.md").write_text("# Quality\nBe accurate.", encoding="utf-8")
+    path = write_jsonl(
+        tmp_path / "tasks.jsonl",
+        [
+            _row(
+                "a",
+                graders=[
+                    {
+                        "type": "llm_rubric",
+                        "rubric": "prompts/quality.md",
+                        "assertions": ["accurate"],
+                    }
+                ],
+            )
+        ],
+    )
+    task = _load(path)[0]
+    assert task.graders[0].rubric == "# Quality\nBe accurate."
+
+
+def test_llm_rubric_keeps_inline_text_when_file_missing(tmp_path: Path) -> None:
+    path = write_jsonl(
+        tmp_path / "tasks.jsonl",
+        [
+            _row(
+                "a",
+                graders=[
+                    {
+                        "type": "llm_rubric",
+                        "rubric": "be helpful",
+                        "assertions": ["helpful"],
+                    }
+                ],
+            )
+        ],
+    )
+    task = _load(path)[0]
+    assert task.graders[0].rubric == "be helpful"
 
 
 def test_tasks_config_rejects_legacy_options(tmp_path: Path) -> None:
@@ -205,10 +347,7 @@ def test_tasks_config_rejects_legacy_options(tmp_path: Path) -> None:
 def test_fingerprint_is_stable_and_sensitive(tmp_path: Path) -> None:
     path = write_jsonl(
         tmp_path / "tasks.jsonl",
-        [
-            {"id": "a", "input": "q", "kinds": ["capability"]},
-            {"id": "b", "input": "q", "kinds": ["capability"]},
-        ],
+        [_row("a"), _row("b")],
     )
     first = _load(path)
     second = _load(path)
@@ -225,7 +364,6 @@ version: "1.0.0"
 tasks:
   - path: tasks.jsonl
 agent_harness: {type: otel}
-graders: [{type: contains}]
 """,
         encoding="utf-8",
     )
@@ -240,7 +378,6 @@ name: legacy
 version: "1.0.0"
 tasks: [{path: tasks.jsonl}]
 agent_harness: {type: otel}
-graders: [{type: contains}]
 """
     for legacy in ["dataset: {path: tasks.jsonl}", "tags: [x]", "report: {pass_k: [1]}"]:
         path = tmp_path / "legacy.yaml"
@@ -257,7 +394,6 @@ name: scalar
 version: "1.0.0"
 tasks: [{path: tasks.jsonl}]
 agent_harness: {type: otel}
-graders: [{type: contains}]
 trials: 3
 """,
         encoding="utf-8",
@@ -273,7 +409,6 @@ name: bad
 version: "1.0.0"
 tasks: [{{path: tasks.jsonl}}]
 agent_harness: {{type: otel}}
-graders: [{{type: contains}}]
 trials: {{passK: {value}}}
 """,
             encoding="utf-8",
@@ -287,7 +422,6 @@ trials: {{passK: {value}}}
             "version": "1.0.0",
             "tasks": [{"path": "tasks.jsonl"}],
             "agent_harness": {"type": "otel"},
-            "graders": [{"type": "contains"}],
         }
     )
     assert config.trials.passK == 1

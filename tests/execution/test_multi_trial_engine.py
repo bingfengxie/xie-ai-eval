@@ -7,13 +7,11 @@ import asyncio
 from com.ai.eval.agent_harness.base import AgentHarness
 from com.ai.eval.config import (
     ConcurrencyConfig,
-    GraderConfig,
     RetryConfig,
     ScoringConfig,
 )
 from com.ai.eval.domain import AgentRunResult, Task, Transcript
 from com.ai.eval.execution.engine import ExecutionEngine
-from com.ai.eval.graders import create_graders
 from tests.support import FlakyAgentHarness
 
 
@@ -45,16 +43,9 @@ class ScriptedHarness(AgentHarness):
             self.active -= 1
 
 
-def _graders() -> list:
-    return create_graders(
-        [GraderConfig(type="contains", name="answer", params={"expected": "ok"})]
-    )
-
-
 def _engine(harness, *, trials: int = 1, parallel_trials: bool = False, max_concurrency: int = 4):
     return ExecutionEngine(
         harness,
-        _graders(),
         retries=RetryConfig(max_attempts=1),
         concurrency=ConcurrencyConfig(
             shards=1,
@@ -117,7 +108,6 @@ async def test_retry_stays_inside_one_trial() -> None:
     harness = FlakyAgentHarness(fail_times=1, output="ok")
     engine = ExecutionEngine(
         harness,
-        _graders(),
         retries=RetryConfig(max_attempts=2, initial_backoff_s=0),
         concurrency=ConcurrencyConfig(shards=1, max_concurrency=1),
         scoring=ScoringConfig(),
