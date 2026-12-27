@@ -42,7 +42,7 @@ def _trial_result(trial_id: str = "s1", passed: bool = True) -> TrialResult:
     )
     metrics = [
         GraderResult(
-            grader="contains",
+            grader="state_check",
             metric="answer_contains",
             score=1.0 if passed else 0.0,
             passed=passed,
@@ -50,7 +50,7 @@ def _trial_result(trial_id: str = "s1", passed: bool = True) -> TrialResult:
             details={"nested": {"x": 1}},
         ),
         GraderResult(
-            grader="llm_judge",
+            grader="llm_rubric",
             metric="quality",
             score=0.8,
             passed=True,

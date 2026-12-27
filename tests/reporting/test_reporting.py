@@ -39,7 +39,7 @@ def _result(
     metric: str = "answer",
 ) -> TrialResult:
     metric_result = GraderResult(
-        grader="contains",
+        grader="state_check",
         metric=metric,
         score=(1.0 if passed else 0.0) if score is None else score,
         passed=passed,
@@ -71,7 +71,7 @@ def _result(
 def _run(run_id: str, results: list[TrialResult]) -> EvaluationRun:
     summary = build_summary(
         results,
-        [MetricMeta(metric="answer", grader="contains")],
+        [MetricMeta(metric="answer", grader="state_check")],
         thresholds={"answer": 1.0},
         started_at=100.0,
         finished_at=101.0,
