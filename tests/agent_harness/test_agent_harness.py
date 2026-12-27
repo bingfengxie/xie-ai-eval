@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-import json
-import uuid
 from typing import Any
 
 import httpx
-import pytest
 
-from com.ai.eval.config import HttpConfig, OtelConfig, AgentHarnessConfig
-from com.ai.eval.domain import Task, AgentRunResult, Transcript, TranscriptStep
 from com.ai.eval.agent_harness.http_harness import HttpAgentHarness
 from com.ai.eval.agent_harness.otel_harness import OtelAgentHarness, SpanBuffer
-from com.ai.eval.agent_harness.registry import build_agent_harness, register_agent_harness_type
-
+from com.ai.eval.agent_harness.registry import (
+    build_agent_harness,
+    register_agent_harness_type,
+)
+from com.ai.eval.config import AgentHarnessConfig, HttpConfig, OtelConfig
+from com.ai.eval.domain import Task, Transcript
 
 # ---------------------------------------------------------------------------
 # AgentHarnessConfig factory helpers
@@ -257,7 +256,6 @@ class TestRegistry:
         assert cfg.endpoint == "http://x"
 
     def test_unknown_target_type_raises(self) -> None:
-        from com.ai.eval.errors import ConfigError
 
         # Pydantic Literal already rejects invalid values at model_validate
         # So we test that build_agent_harness with a known type works, and an unknown

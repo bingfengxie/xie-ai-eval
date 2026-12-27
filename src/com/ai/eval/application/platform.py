@@ -11,7 +11,6 @@ from typing import Any
 from ..agent_harness import build_agent_harness
 from ..agent_harness.otel_harness import result_from_trace
 from ..config import EvaluationSuiteConfig, redact_config
-from ..datasets import dataset_fingerprint, load_dataset
 from ..domain import EvaluationRun, HitlInfo, TrialResult
 from ..environments import build_environment
 from ..errors import EvalError
@@ -23,7 +22,6 @@ from ..execution import (
     evaluate_metrics,
 )
 from ..graders import create_graders
-from ..graders.resolution import graders_for_task
 from ..graders.scoring import compute_task_score
 from ..hitl import (
     aggregate_hitl_state,
@@ -41,7 +39,7 @@ from ..logging_setup import (
 from ..reporting import (
     build_summary,
     derive_run_status,
-    metric_metas_from_config,
+    metric_metas_from_tasks,
     render_html,
     render_markdown,
     render_metrics_csv,
@@ -57,6 +55,7 @@ from ..reporting import (
     export_badcases as build_badcases,
 )
 from ..storage import PostgresStore, RunStore, resolve_dsn
+from ..tasks import load_tasks, tasks_fingerprint
 from . import validation
 from .notifications import WebhookSender, default_webhook_sender, notify_webhook
 from .outcome import RunOutcome
@@ -129,21 +128,20 @@ class EvalPlatform:
         write_reports: bool = True,
     ) -> RunOutcome:
         logger.info(
-            "run request received run_id=%s suite=%s agent_harness_type=%s dataset=%s",
+            "run request received run_id=%s suite=%s agent_harness_type=%s tasks=%d",
             run_id,
             config.name,
             config.agent_harness.type,
-            config.dataset.path,
+            len(config.tasks),
         )
-        tasks = load_dataset(config.dataset)
+        tasks = load_tasks(config.tasks, kind=config.kind)
         logger.info(
-            "dataset loaded run_id=%s suite=%s tasks=%d",
+            "tasks loaded run_id=%s suite=%s tasks=%d",
             run_id,
             config.name,
             len(tasks),
         )
         agent_harness = build_agent_harness(config.agent_harness, store=self.store)
-        graders = create_graders(config.graders)
         environment = build_environment(config.environment, store=self.store)
 
         if hasattr(agent_harness, "run_id"):
@@ -152,8 +150,8 @@ class EvalPlatform:
         stored_config = redact_config(config.model_dump(mode="json"))
         if output_dir is not None:
             stored_config["output_dir"] = str(Path(output_dir).expanduser().resolve())
-        stored_config["_dataset"] = {
-            "fingerprint": dataset_fingerprint(tasks),
+        stored_config["_tasks"] = {
+            "fingerprint": tasks_fingerprint(tasks),
             "tasks": len(tasks),
         }
         run = EvaluationRun(
@@ -163,6 +161,7 @@ class EvalPlatform:
             status="running",
             started_at=started_at,
             config=stored_config,
+            suite_version=config.version,
         )
         await asyncio.to_thread(self.store.upsert_run, run)
         logger.info(
@@ -175,13 +174,12 @@ class EvalPlatform:
 
         engine = ExecutionEngine(
             agent_harness,
-            graders,
             budget=config.budget,
             retries=config.retries,
             concurrency=config.concurrency,
             progress=progress,
             scoring=config.scoring,
-            trials=config.trials,
+            trials=config.trials.passK,
             environment=environment,
         )
         engine.run_id = run_id
@@ -219,7 +217,7 @@ class EvalPlatform:
             finished_at = time.time()
             summary = build_summary(
                 results,
-                metric_metas_from_config(config.graders),
+                metric_metas_from_tasks(tasks),
                 thresholds=config.alerting.thresholds,
                 kind=config.kind,
                 started_at=started_at,
@@ -459,7 +457,6 @@ class EvalPlatform:
                 if correlation is not None
                 else 86400.0
             )
-            graders = create_graders(config.graders)
             results = await asyncio.to_thread(
                 self.store.get_trial_results, run.id
             )
@@ -525,7 +522,7 @@ class EvalPlatform:
                             agent_name=run.target_name,
                             hitl_chain=chain,
                         )
-                        task_graders = graders_for_task(graders, result.task)
+                        task_graders = create_graders(result.task.graders or [])
                         metrics = await evaluate_metrics(
                             result.task,
                             new_agent_run,
@@ -617,7 +614,7 @@ class EvalPlatform:
                 finished_at = time.time()
                 summary = build_summary(
                     results,
-                    metric_metas_from_config(config.graders),
+                    metric_metas_from_tasks([result.task for result in results]),
                     thresholds=config.alerting.thresholds,
                     kind=config.kind,
                     started_at=(

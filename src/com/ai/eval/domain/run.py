@@ -13,7 +13,6 @@ from .status import RunStatus, SuiteKind
 class MetricSummary(BaseModel):
     metric: str
     grader: str = ""
-    required: bool = True
     weight: float = 1.0
     count: int = 0
     passed: int = 0
@@ -78,6 +77,7 @@ class EvaluationRun(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
     summary: RunSummary | None = None
     error: str | None = None
+    suite_version: str | None = None
 
     @property
     def duration_s(self) -> float:

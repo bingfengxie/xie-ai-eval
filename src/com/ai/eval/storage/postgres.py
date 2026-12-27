@@ -26,18 +26,18 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 
 from ..domain import (
-    AssertionResult,
-    Task,
-    HitlInfo,
-    GraderResult,
-    EvaluationRun,
-    RunSummary,
-    TrialResult,
     AgentRunResult,
+    AssertionResult,
+    EvaluationRun,
+    GraderResult,
+    HitlInfo,
+    RunSummary,
+    Task,
+    TrialResult,
 )
 from ..errors import StoreError
-from ..redaction import redact_otel_span
 from ..hitl import aggregate_hitl_state
+from ..redaction import redact_otel_span
 from .schema import SCHEMA
 
 logger = logging.getLogger(__name__)
@@ -126,13 +126,14 @@ class PostgresStore:
                     """
                     INSERT INTO runs
                         (id, task_name, target_name, status, started_at, finished_at,
-                         config_json, summary_json, error)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                         config_json, summary_json, error, suite_version)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (id) DO UPDATE SET
                         status = EXCLUDED.status,
                         finished_at = EXCLUDED.finished_at,
                         summary_json = EXCLUDED.summary_json,
-                        error = EXCLUDED.error
+                        error = EXCLUDED.error,
+                        suite_version = EXCLUDED.suite_version
                     """,
                     (
                         run.id,
@@ -144,6 +145,7 @@ class PostgresStore:
                         json.dumps(run.config, ensure_ascii=False),
                         summary,
                         run.error,
+                        run.suite_version,
                     ),
                 )
         except psycopg.Error as exc:
@@ -158,8 +160,8 @@ class PostgresStore:
                     """
                     INSERT INTO runs
                         (id, task_name, target_name, status, started_at, finished_at,
-                         config_json, summary_json, error)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                         config_json, summary_json, error, suite_version)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (id) DO UPDATE SET
                         task_name = EXCLUDED.task_name,
                         target_name = EXCLUDED.target_name,
@@ -167,7 +169,8 @@ class PostgresStore:
                         finished_at = EXCLUDED.finished_at,
                         config_json = EXCLUDED.config_json,
                         summary_json = EXCLUDED.summary_json,
-                        error = EXCLUDED.error
+                        error = EXCLUDED.error,
+                        suite_version = EXCLUDED.suite_version
                     """,
                     (
                         run.id,
@@ -179,6 +182,7 @@ class PostgresStore:
                         json.dumps(run.config, ensure_ascii=False),
                         summary,
                         run.error,
+                        run.suite_version,
                     ),
                 )
                 self._conn.execute(
@@ -876,4 +880,5 @@ class PostgresStore:
                 else None
             ),
             error=row["error"],
+            suite_version=row.get("suite_version"),
         )

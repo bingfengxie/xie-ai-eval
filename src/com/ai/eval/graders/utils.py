@@ -1,30 +1,12 @@
-"""Shared text and JSON helpers for Graders."""
+"""Shared JSON helpers for Graders."""
 
 from __future__ import annotations
 
 import json
 import re
-import unicodedata
 from typing import Any
 
 from ..errors import GraderError
-
-
-def normalize_text(
-    text: Any,
-    *,
-    case_sensitive: bool = False,
-    collapse_whitespace: bool = True,
-    strip_punctuation: bool = False,
-) -> str:
-    value = unicodedata.normalize("NFKC", str(text if text is not None else "")).strip()
-    if collapse_whitespace:
-        value = re.sub(r"\s+", " ", value)
-    if strip_punctuation:
-        value = value.strip(" \t\r\n.!?。！？,，;；:：\"'")
-    if not case_sensitive:
-        value = value.lower()
-    return value
 
 
 def extract_json(text: str) -> Any:

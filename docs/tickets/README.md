@@ -2,6 +2,8 @@
 
 对应 GitHub Issues #2–#12 的项目内留档（M1 已完成并合并入 `main`）；父 issue #1 的 spec 见 `docs/specs/0001-agent-eval-component-model.md`。
 
+> 历史快照：本目录与 `docs/specs/` 记录的是当时的设计决策，当前配置形状以 README 与 `docs/技术方案设计文档.md` 为准（#13–#16 已重构 suite/tasks 与 Grader 配置）。
+
 | Issue | 标题 | 状态 | 文档 |
 | --- | --- | --- | --- |
 | [#2](https://github.com/bingfengxie/xie-ai-eval/issues/2) | Prefactor: expand canonical domain terminology | CLOSED | [`0002-prefactor-expand-canonical-terminology.md`](0002-prefactor-expand-canonical-terminology.md) |

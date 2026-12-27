@@ -7,6 +7,7 @@ import io
 import json
 
 from ..domain import EvaluationRun, TrialResult
+from .formatting import run_pass_k
 
 
 def render_trials_csv(results: list[TrialResult]) -> str:
@@ -133,6 +134,8 @@ def render_summary_csv(run: EvaluationRun) -> str:
     ]
     pass_values: dict[str, object] = {}
     for item in summary.pass_metrics:
+        if item.k != run_pass_k(run):
+            continue
         pass_values.update(
             {
                 f"pass_at_k_{item.k}": f"{item.pass_at_k:.6f}",

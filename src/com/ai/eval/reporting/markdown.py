@@ -69,13 +69,13 @@ def render_markdown(run: EvaluationRun, results: list[TrialResult]) -> str:
     lines.append("## Metrics")
     lines.append("")
     lines.append(
-        "| Metric | Grader | Required | Count | Passed | Pass rate | Mean score | Assertions |"
+        "| Metric | Grader | Count | Passed | Pass rate | Mean score | Assertions |"
     )
-    lines.append("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |")
+    lines.append("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
     for metric in summary.metrics:
         lines.append(
             f"| {md_cell(metric.metric)} | {md_cell(metric.grader)} | "
-            f"{'yes' if metric.required else 'no'} | {metric.count} | {metric.passed} | "
+            f"{metric.count} | {metric.passed} | "
             f"{pct(metric.pass_rate)} | {score(metric.mean_score)} | "
             f"{metric.assertions_passed}/{metric.assertions_total} |"
         )

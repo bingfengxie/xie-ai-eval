@@ -36,6 +36,18 @@ class Environment:
         """Observe the environment's final state after a Trial."""
         return {}
 
+    async def run_deterministic_tests(
+        self, task: Task, test_files: list[str]
+    ) -> dict[str, bool] | None:
+        """Optional deterministic test execution capability.
+
+        Returns a mapping of test file name -> pass/fail.  Environments that do
+        not support deterministic test execution (including the default noop
+        Environment) return ``None``; the ``deterministic_tests`` Grader reports
+        an explicit unsupported failure in that case.
+        """
+        return None
+
     async def cleanup(self, task: Task) -> None:
         """Release resources after all Trials for a Task have finished."""
 

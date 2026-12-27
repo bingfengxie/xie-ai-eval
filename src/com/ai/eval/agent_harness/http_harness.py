@@ -12,7 +12,7 @@ timeout_s         per-request timeout in seconds  (default 60)
 headers           dict of HTTP headers  (default {})
 request_template  template string supporting ``${input}``, ``${trial_id}``,
                   ``${metadata.<key>}`` substitution.  Use for JSON POST body.
-request_path      JSONPath-like string pointing into the dataset row when the
+request_path      JSONPath-like string pointing into the task row when the
                   request payload should come from the raw task data.
                   (Optional; overrides request_template when given.)
 response_path     JSONPath-like string where the final answer lives
@@ -28,14 +28,12 @@ from __future__ import annotations
 
 import time
 import uuid
-from string import Template
 from typing import Any
 
 import httpx
 
-from ..domain import Task, AgentRunResult, Transcript
+from ..domain import AgentRunResult, Task, Transcript
 from .base import AgentHarness, current_trial_id
-
 
 _VAR_REPLACEMENTS = ("${input}", "${trial_id}", "${task_id}")
 

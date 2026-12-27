@@ -1,4 +1,4 @@
-"""Stable dataset fingerprint used for reproducibility and drift detection."""
+"""Stable task-set fingerprint used for reproducibility and drift detection."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import json
 from ..domain import Task
 
 
-def dataset_fingerprint(tasks: list[Task]) -> str:
+def tasks_fingerprint(tasks: list[Task]) -> str:
     payload = json.dumps(
         [task.model_dump(mode="json") for task in tasks],
         ensure_ascii=False,

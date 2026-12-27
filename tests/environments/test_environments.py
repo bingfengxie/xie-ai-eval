@@ -14,7 +14,7 @@ from com.ai.eval.config import (
     ScoringConfig,
     load_suite_config,
 )
-from com.ai.eval.domain import AgentRunResult, GraderResult, Task, Transcript
+from com.ai.eval.domain import AgentRunResult, Task, Transcript
 from com.ai.eval.environments import (
     Environment,
     NoopEnvironment,
@@ -30,18 +30,12 @@ from com.ai.eval.execution.engine import (
 from com.ai.eval.graders import create_graders
 
 
-def _graders():
-    return create_graders(
-        [GraderConfig(type="contains", name="answer", params={"expected": "ok"})]
-    )
-
-
 def test_config_default_and_yaml_environment(tmp_path) -> None:
     config = EvaluationSuiteConfig(
         name="env",
-        dataset={"path": "data.jsonl"},
+        version="1.0.0",
+        tasks=[{"path": "data.jsonl"}],
         agent_harness={"type": "otel"},
-        graders=[{"type": "contains"}],
     )
     assert isinstance(config.environment, EnvironmentConfig)
     assert config.environment.type == "noop"
@@ -51,9 +45,9 @@ def test_config_default_and_yaml_environment(tmp_path) -> None:
     path.write_text(
         """
 name: env
-dataset: {path: data.jsonl}
+version: "1.0.0"
+tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
-graders: [{type: contains}]
 environment:
   type: custom-env
   options: {foo: bar}
@@ -136,7 +130,6 @@ class LifecycleEnvironment(Environment):
 def _engine(harness, environment, *, trials: int = 1):
     return ExecutionEngine(
         harness,
-        _graders(),
         retries=RetryConfig(max_attempts=1),
         concurrency=ConcurrencyConfig(shards=1, max_concurrency=1),
         scoring=ScoringConfig(),
@@ -160,7 +153,6 @@ async def test_engine_environment_lifecycle_order_and_outcome() -> None:
         ("observe", "t1", 2),
         ("cleanup", "t1"),
     ]
-    # Harness sees the Environment handle and runs between reset and observe.
     assert harness.seen_environment == [env, env]
     assert [event[0] for event in harness.events] == ["run", "observe", "run", "observe"]
     assert [result.outcome for result in results] == [
@@ -198,7 +190,6 @@ async def test_noop_environment_is_default_and_does_not_change_behavior() -> Non
     harness = LifecycleHarness()
     engine = ExecutionEngine(
         harness,
-        _graders(),
         retries=RetryConfig(max_attempts=1),
         concurrency=ConcurrencyConfig(shards=1, max_concurrency=1),
         scoring=ScoringConfig(),
@@ -211,26 +202,15 @@ async def test_noop_environment_is_default_and_does_not_change_behavior() -> Non
 
 
 async def test_outcome_is_exposed_to_grader_context() -> None:
-    from com.ai.eval.graders.base import BaseGrader, EvalContext
-
-    class OutcomeProbeGrader(BaseGrader):
-        type = "outcome_probe"
-
-        async def evaluate(self, context: EvalContext) -> GraderResult:
-            value = context.outcome.get("answer")
-            return self.result(
-                1.0 if value == 42 else 0.0,
-                f"outcome answer={value}",
-                passed=value == 42,
-            )
-
-    grader = OutcomeProbeGrader(GraderConfig(type="outcome_probe"))
+    graders = create_graders(
+        [GraderConfig(type="state_check", expect={"answer": 42})]
+    )
     result = AgentRunResult(trial_id="t1#trial-1", output="ok", status="success")
     metrics = await evaluate_metrics(
         Task(id="t1", input="q"),
         result,
-        [grader],
+        graders,
         outcome={"answer": 42},
     )
     assert metrics[0].passed is True
-    assert metrics[0].reason == "outcome answer=42"
+    assert metrics[0].assertions[0].passed is True

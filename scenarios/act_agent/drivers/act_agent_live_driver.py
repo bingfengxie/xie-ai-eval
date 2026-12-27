@@ -94,8 +94,8 @@ def main() -> int:
     task_id = os.environ.get("XIE_EVAL_TASK_ID", "").strip()
     run_id = os.environ.get("XIE_EVAL_RUN_ID", "").strip()
     message = os.environ.get("XIE_EVAL_TASK_INPUT", "").strip()
-    # Dataset templates can reference the current run/task/trial so multi-step
-    # cases use a fresh, collision-free entity name on every run.
+    # Task input templates can reference the current run/task/trial so
+    # multi-step cases use a fresh, collision-free entity name on every run.
     message = (
         message.replace("{{run_id}}", run_id)
         .replace("{{task_id}}", task_id)

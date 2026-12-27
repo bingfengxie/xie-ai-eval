@@ -19,17 +19,15 @@ class _StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
 
-class DatasetConfig(_StrictModel):
+class TasksConfig(_StrictModel):
+    """A reference to one standard-format ``tasks.jsonl`` file.
+
+    Only ``path`` is supported; the file is resolved relative to the suite
+    configuration directory by the loader.  Legacy dataset options such as
+    ``field_map`` / ``format`` / ``limit`` / ``encoding`` are rejected.
+    """
+
     path: str
-    format: Literal["jsonl", "json", "yaml"] | None = None
-    limit: int | None = Field(default=None, ge=1)
-    id_field: str = "id"
-    input_field: str = "input"
-    expected_field: str = "expected"
-    context_field: str = "context"
-    metadata_field: str = "metadata"
-    reference_solution_field: str = "reference_solution"
-    encoding: str = "utf-8"
 
 
 class BudgetConfig(_StrictModel):
@@ -207,46 +205,172 @@ class AgentHarnessConfig(_StrictModel):
         return opts
 
 
-class AssertionConfig(_StrictModel):
-    name: str
-    description: str = ""
-    weight: float = Field(default=1.0, gt=0)
-    params: dict[str, Any] = Field(default_factory=dict)
+# The article-aligned Grader set.  No aliases and no legacy types.
+GRADER_TYPES = {
+    "tool_calls",
+    "state_check",
+    "llm_rubric",
+    "transcript",
+    "deterministic_tests",
+}
 
-    @field_validator("name")
-    @classmethod
-    def _name_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("assertion name must not be empty")
-        return value.strip()
+# Grader-type-specific configuration fields.  Everything else is rejected,
+# including the legacy ``params`` / ``threshold`` / ``assertion_mode`` /
+# boolean ``required`` / structured ``assertions`` fields.
+_TYPE_SPECIFIC_FIELDS: dict[str, set[str]] = {
+    "tool_calls": {"required"},
+    "state_check": {"expect"},
+    "llm_rubric": {"rubric", "assertions", "model", "endpoint", "api_key"},
+    "transcript": {"max_turns"},
+    "deterministic_tests": {"required"},
+}
+
+_ALL_TYPE_FIELDS = {"required", "expect", "rubric", "assertions", "model", "endpoint", "api_key", "max_turns"}
 
 
 class GraderConfig(_StrictModel):
-    type: str
-    name: str | None = None
-    weight: float = Field(default=1.0, gt=0)
-    required: bool = True
-    threshold: float | None = Field(default=None, ge=0.0, le=1.0)
-    assertion_mode: Literal["all", "any", "weighted", "mean"] = "all"
-    assertions: list[AssertionConfig] = Field(default_factory=list)
-    params: dict[str, Any] = Field(default_factory=dict)
+    """One inline Grader configuration owned by a Task.
 
-    @field_validator("assertions", mode="before")
+    Common fields are ``type`` (required) and optional ``weight`` (default
+    1.0).  Each Grader type exposes its own typed configuration below; unknown
+    types and legacy fields are rejected.
+    """
+
+    type: str
+    weight: float = Field(default=1.0, gt=0)
+
+    # tool_calls / deterministic_tests
+    required: list[Any] | None = None
+    # state_check
+    expect: dict[str, Any] | None = None
+    # llm_rubric
+    rubric: str | None = None
+    assertions: list[str] | None = None
+    model: str | None = None
+    endpoint: str | None = None
+    api_key: str | None = None
+    # transcript
+    max_turns: int | None = None
+
+    @field_validator("type")
     @classmethod
-    def _coerce_assertions(cls, value: Any) -> Any:
-        if value is None:
-            return []
-        if not isinstance(value, list):
-            raise ValueError("assertions must be a list")
-        coerced: list[Any] = []
-        for item in value:
-            if isinstance(item, str):
-                coerced.append({"name": item})
-            elif isinstance(item, dict):
-                coerced.append(item)
-            else:
-                raise ValueError("assertions entries must be strings or mappings")
-        return coerced
+    def _known_type(cls, value: str) -> str:
+        key = str(value).strip()
+        if key not in GRADER_TYPES:
+            available = ", ".join(sorted(GRADER_TYPES))
+            raise ValueError(f"unknown grader type {value!r}; available: {available}")
+        return key
+
+    @field_validator("max_turns", mode="before")
+    @classmethod
+    def _max_turns_not_bool(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("max_turns must be a non-negative integer")  # noqa: TRY004
+        return value
+
+    @model_validator(mode="after")
+    def _validate_type_specific(self) -> GraderConfig:
+        allowed = _TYPE_SPECIFIC_FIELDS[self.type]
+        foreign = sorted(
+            field
+            for field in _ALL_TYPE_FIELDS - allowed
+            if getattr(self, field) is not None
+        )
+        if foreign:
+            raise ValueError(
+                f"grader type {self.type!r} does not accept field(s): "
+                f"{', '.join(foreign)}"
+            )
+
+        if self.type == "tool_calls":
+            self._validate_tool_calls()
+        elif self.type == "state_check":
+            if not isinstance(self.expect, dict) or not self.expect:
+                raise ValueError("state_check grader requires a non-empty expect mapping")
+        elif self.type == "llm_rubric":
+            self._validate_llm_rubric()
+        elif self.type == "transcript":
+            if self.max_turns is None:
+                raise ValueError("transcript grader requires max_turns")
+            if isinstance(self.max_turns, bool) or self.max_turns < 0:
+                raise ValueError("transcript grader max_turns must be a non-negative integer")
+        elif self.type == "deterministic_tests":
+            self._validate_deterministic_tests()
+        return self
+
+    def _validate_tool_calls(self) -> None:
+        required = self.required
+        if not isinstance(required, list) or not required:
+            raise ValueError("tool_calls grader requires a non-empty required list")
+        for index, item in enumerate(required):
+            if not isinstance(item, dict):
+                raise ValueError(  # noqa: TRY004
+                    f"tool_calls grader required[{index}] must be an object "
+                    "with tool and optional params"
+                )
+            tool = item.get("tool")
+            if not isinstance(tool, str) or not tool.strip():
+                raise ValueError(
+                    f"tool_calls grader required[{index}].tool must be a "
+                    "non-empty string"
+                )
+            unknown = set(item) - {"tool", "params"}
+            if unknown:
+                raise ValueError(
+                    f"tool_calls grader required[{index}] has unknown field(s): "
+                    f"{', '.join(sorted(unknown))}"
+                )
+            if "params" in item and item["params"] is not None and not isinstance(
+                item["params"], dict
+            ):
+                raise ValueError(
+                    f"tool_calls grader required[{index}].params must be an object"
+                )
+
+    def _validate_llm_rubric(self) -> None:
+        if not isinstance(self.rubric, str) or not self.rubric.strip():
+            raise ValueError("llm_rubric grader requires a non-empty rubric")
+        assertions = self.assertions
+        if not isinstance(assertions, list) or not assertions:
+            raise ValueError(
+                "llm_rubric grader requires a non-empty assertions list"
+            )
+        for index, criterion in enumerate(assertions):
+            if not isinstance(criterion, str) or not criterion.strip():
+                raise ValueError(
+                    f"llm_rubric grader assertions[{index}] must be a "
+                    "non-empty string"
+                )
+
+    def _validate_deterministic_tests(self) -> None:
+        required = self.required
+        if not isinstance(required, list) or not required:
+            raise ValueError(
+                "deterministic_tests grader requires a non-empty required list"
+            )
+        cleaned: list[str] = []
+        for index, item in enumerate(required):
+            if not isinstance(item, str) or not item.strip():
+                raise ValueError(
+                    f"deterministic_tests grader required[{index}] must be a "
+                    "non-empty string"
+                )
+            cleaned.append(item.strip())
+        if len(set(cleaned)) != len(cleaned):
+            raise ValueError(
+                "deterministic_tests grader required entries must be unique"
+            )
+
+
+def coerce_grader_config(value: Any) -> GraderConfig:
+    """Return ``value`` as a :class:`GraderConfig`, validating plain mappings.
+
+    ``Task.graders`` is stored loosely, so graders that round-trip through the
+    persistence layer may arrive as dicts rather than model instances.
+    """
+    if isinstance(value, GraderConfig):
+        return value
+    return GraderConfig.model_validate(value)
 
 
 class ScoringConfig(_StrictModel):
@@ -292,16 +416,19 @@ class EnvironmentConfig(_StrictModel):
         return value.strip()
 
 
-class ReportConfig(_StrictModel):
-    pass_k: list[int] = Field(default_factory=list)
+class TrialsConfig(_StrictModel):
+    """Suite-level Trial count and the single pass@k / pass^k reporting k."""
 
-    @field_validator("pass_k")
+    passK: int = Field(default=1, ge=1)
+
+    @field_validator("passK", mode="before")
     @classmethod
-    def _positive_pass_k(cls, value: list[int]) -> list[int]:
-        for item in value:
-            if int(item) < 1:
-                raise ValueError("report.pass_k values must be >= 1")
-        return [int(item) for item in value]
+    def _reject_bool(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            # Pydantic turns this into a ValidationError; ValueError is the
+            # correct signal for a validator (not TypeError).
+            raise ValueError("trials.passK must be an integer >= 1")  # noqa: TRY004
+        return value
 
 
 class EvaluationSuiteConfig(_StrictModel):
@@ -309,32 +436,24 @@ class EvaluationSuiteConfig(_StrictModel):
 
     name: str
     description: str = ""
+    version: str
     kind: SuiteKind = "capability"
-    dataset: DatasetConfig
+    tasks: list[TasksConfig] = Field(min_length=1)
     agent_harness: AgentHarnessConfig
-    graders: list[GraderConfig] = Field(min_length=1)
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
     retries: RetryConfig = Field(default_factory=RetryConfig)
     concurrency: ConcurrencyConfig = Field(default_factory=ConcurrencyConfig)
     alerting: AlertingConfig = Field(default_factory=AlertingConfig)
     scoring: ScoringConfig = Field(default_factory=ScoringConfig)
-    trials: int = Field(default=1, ge=1)
+    trials: TrialsConfig = Field(default_factory=TrialsConfig)
     environment: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
-    report: ReportConfig = Field(default_factory=ReportConfig)
     output_dir: str = "runs"
     priority: int = Field(default=5, ge=0, le=100)
-    tags: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
-    @model_validator(mode="after")
-    def _unique_grader_names(self) -> EvaluationSuiteConfig:
-        seen: set[str] = set()
-        for config in self.graders:
-            name = config.name or config.type
-            if name in seen:
-                raise ValueError(
-                    f"duplicate grader/metric name {name!r}; "
-                    "give each grader an explicit name"
-                )
-            seen.add(name)
-        return self
+    @field_validator("version", mode="before")
+    @classmethod
+    def _version_must_be_non_empty_string(cls, value: Any) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("version must be a non-empty string")
+        return value.strip()

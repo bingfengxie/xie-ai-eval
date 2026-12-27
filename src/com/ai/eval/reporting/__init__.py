@@ -14,7 +14,7 @@ from .summary import (
     MetricMeta,
     build_summary,
     derive_run_status,
-    metric_metas_from_config,
+    metric_metas_from_tasks,
 )
 
 __all__ = [
@@ -23,7 +23,7 @@ __all__ = [
     "compare_runs",
     "derive_run_status",
     "export_badcases",
-    "metric_metas_from_config",
+    "metric_metas_from_tasks",
     "render_comparison_html",
     "render_comparison_markdown",
     "render_html",

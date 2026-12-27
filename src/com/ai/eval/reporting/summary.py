@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-from ..config import GraderConfig
+from ..config import coerce_grader_config
 from ..domain import (
     Alert,
     MetricSummary,
     RunStatus,
     RunSummary,
     SuiteKind,
+    Task,
     TrialResult,
 )
 from .pass_metrics import compute_pass_metrics
@@ -21,20 +23,31 @@ from .pass_metrics import compute_pass_metrics
 class MetricMeta:
     metric: str
     grader: str
-    required: bool = True
     weight: float = 1.0
 
 
-def metric_metas_from_config(graders: list[GraderConfig]) -> list[MetricMeta]:
-    return [
-        MetricMeta(
-            metric=config.name or config.type,
-            grader=config.type,
-            required=config.required,
-            weight=config.weight,
-        )
-        for config in graders
-    ]
+def metric_metas_from_tasks(tasks: Sequence[Task]) -> list[MetricMeta]:
+    """Derive summary metric metadata from the loaded Tasks' Grader configs.
+
+    Graders are keyed by their type across Tasks (first seen wins);
+    alerting thresholds keep working by Grader type/metric name.
+    """
+    metas: list[MetricMeta] = []
+    seen: set[str] = set()
+    for task in tasks:
+        for raw in task.graders or []:
+            config = coerce_grader_config(raw)
+            if config.type in seen:
+                continue
+            seen.add(config.type)
+            metas.append(
+                MetricMeta(
+                    metric=config.type,
+                    grader=config.type,
+                    weight=config.weight,
+                )
+            )
+    return metas
 
 
 def _percentile(values: list[float], fraction: float) -> float:
@@ -101,7 +114,6 @@ def build_summary(
             MetricSummary(
                 metric=name,
                 grader=meta.grader,
-                required=meta.required,
                 weight=meta.weight,
                 count=count,
                 passed=passed_count,

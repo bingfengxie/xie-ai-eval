@@ -98,32 +98,42 @@ def failed_assertion_names(trial: TrialResult) -> list[str]:
     ]
 
 
-def visible_pass_metrics(run: EvaluationRun, summary) -> list:
-    """Filter pass metrics according to ``run.config.report.pass_k``."""
-    report = run.config.get("report") if isinstance(run.config, dict) else None
-    requested: list[int] = []
-    if isinstance(report, dict):
-        raw = report.get("pass_k") or []
-        if isinstance(raw, list):
-            requested = [int(item) for item in raw]
+def run_pass_k(run: EvaluationRun) -> int:
+    """Return the single pass@k / pass^k reporting k for a run.
+
+    New runs persist ``trials.passK`` in their config snapshot; legacy runs
+    without it fall back to the default of 1.
+    """
+    config = run.config if isinstance(run.config, dict) else {}
+    trials = config.get("trials") if isinstance(config, dict) else None
+    if isinstance(trials, dict):
+        raw = trials.get("passK")
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1:
+            return raw
+    return 1
+
+
+def pass_metrics_for_k(summary, k: int) -> list[PassMetricSummary]:
+    """Return only the ``k`` pass metrics, synthesizing an empty row if absent."""
     metrics = list(getattr(summary, "pass_metrics", []) or [])
-    if requested:
-        allowed = set(requested)
-        selected = [item for item in metrics if item.k in allowed]
-        present = {item.k for item in selected}
-        task_count = int(getattr(summary, "task_count", 0) or 0)
-        for k in sorted(allowed - present):
-            selected.append(
-                PassMetricSummary(
-                    k=k,
-                    pass_at_k=0.0,
-                    pass_pow_k=0.0,
-                    evaluated_tasks=0,
-                    insufficient_trials=task_count,
-                )
-            )
-        return sorted(selected, key=lambda item: item.k)
-    return metrics
+    wanted = [item for item in metrics if item.k == k]
+    if wanted:
+        return wanted
+    task_count = int(getattr(summary, "task_count", 0) or 0)
+    return [
+        PassMetricSummary(
+            k=k,
+            pass_at_k=0.0,
+            pass_pow_k=0.0,
+            evaluated_tasks=0,
+            insufficient_trials=task_count,
+        )
+    ]
+
+
+def visible_pass_metrics(run: EvaluationRun, summary) -> list[PassMetricSummary]:
+    """Show only the run's own ``trials.passK`` pass@k / pass^k values."""
+    return pass_metrics_for_k(summary, run_pass_k(run))
 
 
 def unvalidated_task_ids(results: list[TrialResult]) -> list[str]:

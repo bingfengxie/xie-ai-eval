@@ -3,10 +3,12 @@ description: >
   Evaluate act-agent on the "create activity 中秋节16 with 2 product activities"
   task. Traces arrive as standard OTLP/HTTP and are correlated to the task.
 
+version: "1.0.0"
+
 kind: capability
 
-dataset:
-  path: ../datasets/act_agent_activity.jsonl
+tasks:
+  - path: ../tasks/act_agent_activity.jsonl
 
 agent_harness:
   type: otel
@@ -40,18 +42,8 @@ agent_harness:
     wait_timeout_s: 60
     poll_interval_s: 0.2
 
-graders:
-  - type: tool_call
-    name: activity_created
-    required: true
-    params:
-      mode: all
-  - type: contains
-    name: final_answer_fields
-    required: true
-    params:
-      mode: all
-      case_sensitive: false
+trials:
+  passK: 1
 
 budget:
   max_seconds: 180
@@ -69,10 +61,9 @@ retries:
 
 alerting:
   thresholds:
-    activity_created: 1.0
-    final_answer_fields: 1.0
+    tool_calls: 1.0
+    llm_rubric: 1.0
     overall_pass_rate: 1.0
   fail_on_alert: false
 
 output_dir: runs
-tags: [act-agent, activity, otel, otlp]

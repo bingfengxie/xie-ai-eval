@@ -8,7 +8,6 @@ from typing import Any
 
 from ..config import GraderConfig
 from ..domain import AgentRunResult, AssertionResult, GraderResult, Task
-from .scoring import aggregate_assertions
 
 
 @dataclass
@@ -18,47 +17,24 @@ class EvalContext:
     config: GraderConfig
     outcome: dict[str, Any] = field(default_factory=dict)
 
-    @property
-    def expected(self) -> Any:
-        return self.config.params.get("expected", self.task.expected)
-
 
 class BaseGrader(ABC):
-    """One Grader produces exactly one GraderResult per Trial."""
+    """One Grader produces exactly one GraderResult per Trial.
+
+    A Grader passes only when every one of its Assertions passes; its score is
+    the mean of its Assertion scores.
+    """
 
     type = "base"
-    default_threshold = 1.0
-    default_assertion_mode = "all"
 
     def __init__(self, config: GraderConfig) -> None:
         self.config = config
-        self.name = config.name or config.type
+        self.name = config.type
         self.metric = self.name
-        self.threshold = (
-            config.threshold if config.threshold is not None else self.default_threshold
-        )
-        explicit_mode = "assertion_mode" in getattr(config, "model_fields_set", set())
-        self.assertion_mode_explicit = explicit_mode
-        self.assertion_mode = (
-            config.assertion_mode
-            if explicit_mode
-            else self._default_assertion_mode(config)
-        )
-        self._assertion_weights = {item.name: item.weight for item in config.assertions}
-        self._assertion_descriptions = {
-            item.name: item.description for item in config.assertions
-        }
-
-    def _default_assertion_mode(self, config: GraderConfig) -> str:
-        return self.default_assertion_mode
 
     @property
     def weight(self) -> float:
         return self.config.weight
-
-    @property
-    def required(self) -> bool:
-        return self.config.required
 
     def assertion(
         self,
@@ -66,13 +42,11 @@ class BaseGrader(ABC):
         passed: bool,
         *,
         score: float | None = None,
-        weight: float | None = None,
+        weight: float = 1.0,
         reason: str = "",
     ) -> AssertionResult:
         if score is None:
             score = 1.0 if passed else 0.0
-        if weight is None:
-            weight = self._assertion_weights.get(name, 1.0)
         return AssertionResult(
             name=name,
             passed=bool(passed),
@@ -86,17 +60,22 @@ class BaseGrader(ABC):
 
     def result(
         self,
-        score: float | None = None,
         reason: str = "",
         *,
         assertions: list[AssertionResult] | None = None,
         details: dict[str, Any] | None = None,
+        score: float | None = None,
         passed: bool | None = None,
     ) -> GraderResult:
         assertion_list = list(assertions or [])
         if assertions is not None:
-            agg_score, agg_passed = aggregate_assertions(
-                assertion_list, self.assertion_mode, self.threshold
+            agg_score = (
+                sum(a.score for a in assertion_list) / len(assertion_list)
+                if assertion_list
+                else 0.0
+            )
+            agg_passed = bool(assertion_list) and all(
+                a.passed for a in assertion_list
             )
             if score is None:
                 score = agg_score
@@ -106,7 +85,7 @@ class BaseGrader(ABC):
             score = 0.0
         score = max(0.0, min(1.0, float(score)))
         if passed is None:
-            passed = score >= self.threshold
+            passed = score >= 1.0
         return GraderResult(
             grader=self.config.type,
             metric=self.metric,
@@ -116,3 +95,28 @@ class BaseGrader(ABC):
             assertions=assertion_list,
             details=details or {},
         )
+
+    def aggregate_result(
+        self,
+        assertions: list[AssertionResult],
+        *,
+        passed_reason: str,
+        failed_reason: str,
+        details: dict[str, Any] | None = None,
+        failed_names: list[str] | None = None,
+    ) -> GraderResult:
+        """Build the standard pass/fail GraderResult from per-Assertion verdicts.
+
+        ``passed_reason`` is used verbatim when every Assertion passes;
+        otherwise ``failed_reason`` is suffixed with the comma-separated failed
+        Assertion names (or ``failed_names`` when the caller labels failures
+        differently, e.g. the raw tool name).
+        """
+        if failed_names is None:
+            failed_names = [a.name for a in assertions if not a.passed]
+        reason = (
+            passed_reason
+            if not failed_names
+            else f"{failed_reason}: {', '.join(failed_names)}"
+        )
+        return self.result(reason=reason, assertions=assertions, details=details)

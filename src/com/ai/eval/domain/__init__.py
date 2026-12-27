@@ -11,8 +11,8 @@ Sub-modules are grouped by meaning:
 from .evaluation import AssertionResult, GraderResult, TrialResult, make_trial_id
 from .hitl import HitlInfo, HitlState
 from .run import Alert, EvaluationRun, MetricSummary, PassMetricSummary, RunSummary
-from .task import Task
 from .status import RunStatus, SuiteKind, TrialStatus
+from .task import Task
 from .trace import AgentRunResult, Transcript, TranscriptStep
 
 __all__ = [
