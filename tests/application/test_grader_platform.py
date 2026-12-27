@@ -61,24 +61,29 @@ class TraceHarness(AgentHarness):
 class JudgeServer:
     """Tiny OpenAI-compatible judge returning a fixed assertions payload."""
 
-    def __init__(self, assertions: list[dict]):
+    def __init__(self, assertions: list[dict], body: dict | None = None):
         self.assertions = assertions
+        self.body = body
 
     def __enter__(self) -> Self:
         payload = self.assertions
+        body = self.body
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", 0))
                 self.rfile.read(length)
-                content = json.dumps(
-                    {
+                response = (
+                    body
+                    if body is not None
+                    else {
                         "choices": [
                             {"message": {"content": json.dumps({"assertions": payload})}}
                         ],
                         "usage": {"prompt_tokens": 1, "completion_tokens": 1},
                     }
-                ).encode("utf-8")
+                )
+                content = json.dumps(response).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(content)))
@@ -160,6 +165,46 @@ async def test_tool_calls_passes_on_required_tools_and_params(
             "tool:process_refund",
         ]
         assert outcome.trials[0].passed is True
+    finally:
+        store.delete_run(outcome.run.id)
+
+
+async def test_tool_calls_glob_star_does_not_cross_path_segments(
+    store: PostgresStore, tmp_path: Path, monkeypatch
+) -> None:
+    tasks = write_jsonl(
+        tmp_path / "tasks.jsonl",
+        [
+            {
+                "id": "t1",
+                "kinds": ["capability"],
+                "input": "q",
+                "expected": None,
+                "graders": [
+                    {
+                        "type": "tool_calls",
+                        "name": "flow",
+                        "required": [
+                            {"tool": "read_file", "params": {"path": "src/auth/*"}},
+                        ],
+                    }
+                ],
+            }
+        ],
+    )
+    trace = Transcript(
+        steps=[_tool_step("read_file", input={"path": "src/auth/sub/login.ts"})]
+    )
+    monkeypatch.setattr(
+        "com.ai.eval.application.platform.build_agent_harness",
+        lambda cfg, store=None: TraceHarness(trace),
+    )
+    platform = EvalPlatform(store=store)
+    outcome = await platform.run_task(_config(tasks), write_reports=False)
+    try:
+        metric = outcome.trials[0].metrics[0]
+        assert metric.passed is False
+        assert metric.assertions[0].passed is False
     finally:
         store.delete_run(outcome.run.id)
 
@@ -341,6 +386,46 @@ async def test_llm_rubric_judges_each_criterion_via_fake_server(
         assert [a.name for a in metric.assertions] == ["回答包含活动名称", "回答包含 POI"]
         assert [a.passed for a in metric.assertions] == [True, False]
         assert metric.passed is False
+    finally:
+        store.delete_run(outcome.run.id)
+
+
+async def test_llm_rubric_fails_cleanly_on_malformed_judge_response(
+    store: PostgresStore, tmp_path: Path, monkeypatch
+) -> None:
+    with JudgeServer([], body={"choices": []}) as server:
+        tasks = write_jsonl(
+            tmp_path / "tasks.jsonl",
+            [
+                {
+                    "id": "t1",
+                    "kinds": ["capability"],
+                    "input": "create activity",
+                    "expected": None,
+                    "graders": [
+                        {
+                            "type": "llm_rubric",
+                            "name": "final_answer",
+                            "rubric": "be accurate",
+                            "assertions": ["回答包含活动名称"],
+                            "endpoint": server.endpoint(),
+                            "api_key": "sk-test",
+                        }
+                    ],
+                }
+            ],
+        )
+        monkeypatch.setattr(
+            "com.ai.eval.application.platform.build_agent_harness",
+            lambda cfg, store=None: TraceHarness(Transcript(final_answer="中秋"), output="中秋"),
+        )
+        platform = EvalPlatform(store=store)
+        outcome = await platform.run_task(_config(tasks), write_reports=False)
+    try:
+        metric = outcome.trials[0].metrics[0]
+        assert metric.passed is False
+        assert metric.assertions[0].passed is False
+        assert "judge model failed" in metric.reason
     finally:
         store.delete_run(outcome.run.id)
 

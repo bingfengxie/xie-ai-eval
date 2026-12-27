@@ -57,15 +57,10 @@ class DeterministicTestsGrader(BaseGrader):
                     reason="passed" if passed else "failed",
                 )
             )
-        failed = [a.name for a in assertions if not a.passed]
-        reason = (
-            "all deterministic tests passed"
-            if not failed
-            else f"failed deterministic tests: {', '.join(failed)}"
-        )
-        return self.result(
-            reason=reason,
-            assertions=assertions,
+        return self.aggregate_result(
+            assertions,
+            passed_reason="all deterministic tests passed",
+            failed_reason="failed deterministic tests",
             details={"results": results},
         )
 

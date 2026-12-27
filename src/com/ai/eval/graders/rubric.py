@@ -44,6 +44,30 @@ def _as_text(value: Any) -> str:
     return str(value)
 
 
+def _extract_judge_content(data: Any) -> str:
+    """Pull the assistant text out of an OpenAI-style chat response.
+
+    Raises ``GraderError`` when the response shape is missing or invalid, so
+    the caller's exception handling reports a judge failure instead of a raw
+    ``KeyError`` / ``IndexError`` / ``TypeError``.
+    """
+    if not isinstance(data, dict):
+        raise GraderError("judge response is not a JSON object")
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise GraderError("judge response has no choices")
+    first = choices[0]
+    if not isinstance(first, dict):
+        raise GraderError("judge response choices[0] is not an object")
+    message = first.get("message")
+    if not isinstance(message, dict):
+        raise GraderError("judge response choices[0] has no message object")
+    content = message.get("content")
+    if not isinstance(content, str):
+        raise GraderError("judge response message has no content")
+    return content
+
+
 def _trace_summary(context: EvalContext) -> str:
     trace = context.result.trace
     lines: list[str] = []
@@ -88,7 +112,7 @@ async def _http_chat(
         )
         resp.raise_for_status()
     data = resp.json()
-    content = data["choices"][0]["message"]["content"]
+    content = _extract_judge_content(data)
     usage = data.get("usage", {})
     tokens = {
         "prompt_tokens": int(usage.get("prompt_tokens", 0)),
@@ -144,27 +168,26 @@ class LlmRubricGrader(BaseGrader):
         )
         return "\n\n".join(parts)
 
+    def _fail_all(
+        self, reason: str, *, details: dict[str, Any] | None = None
+    ) -> GraderResult:
+        """Fail every criterion with one shared reason and Assertion each."""
+        return self.result(
+            reason=reason,
+            assertions=[
+                self.assertion(criterion, False, reason=reason)
+                for criterion in self.criteria
+            ],
+            details=details,
+        )
+
     async def evaluate(self, context: EvalContext) -> GraderResult:
         candidate = context.result.output or ""
         if not candidate.strip():
-            reason = "candidate answer is empty"
-            return self.result(
-                reason=reason,
-                assertions=[
-                    self.assertion(criterion, False, reason=reason)
-                    for criterion in self.criteria
-                ],
-            )
+            return self._fail_all("candidate answer is empty")
         if not self.api_key:
-            reason = (
+            return self._fail_all(
                 "llm_rubric api_key not configured (set api_key or XIE_EVAL_KEY)"
-            )
-            return self.result(
-                reason=reason,
-                assertions=[
-                    self.assertion(criterion, False, reason=reason)
-                    for criterion in self.criteria
-                ],
             )
 
         prompt = self._build_prompt(context)
@@ -177,39 +200,24 @@ class LlmRubricGrader(BaseGrader):
                 user_prompt=prompt,
             )
         except Exception as exc:  # noqa: BLE001 - judge failure is a metric failure
-            reason = f"judge model failed: {type(exc).__name__}: {exc}"
-            return self.result(
-                reason=reason,
-                assertions=[
-                    self.assertion(criterion, False, reason=reason)
-                    for criterion in self.criteria
-                ],
+            return self._fail_all(
+                f"judge model failed: {type(exc).__name__}: {exc}",
                 details={"error": str(exc), "endpoint": self.endpoint},
             )
 
         try:
             parsed = extract_json(raw_text)
         except GraderError as exc:
-            reason = f"judge returned invalid JSON: {exc}"
-            return self.result(
-                reason=reason,
-                assertions=[
-                    self.assertion(criterion, False, reason=reason)
-                    for criterion in self.criteria
-                ],
+            return self._fail_all(
+                f"judge returned invalid JSON: {exc}",
                 details={"raw": raw_text[:2000], "endpoint": self.endpoint},
             )
 
         if not isinstance(parsed, dict) or not isinstance(
             parsed.get("assertions"), list
         ):
-            reason = "judge JSON must contain an assertions list"
-            return self.result(
-                reason=reason,
-                assertions=[
-                    self.assertion(criterion, False, reason=reason)
-                    for criterion in self.criteria
-                ],
+            return self._fail_all(
+                "judge JSON must contain an assertions list",
                 details={"raw": raw_text[:2000]},
             )
 
@@ -230,15 +238,10 @@ class LlmRubricGrader(BaseGrader):
             reason = str(entry.get("reason") or ("passed" if passed else "failed"))
             assertions.append(self.assertion(criterion, passed, reason=reason))
 
-        failed = [a.name for a in assertions if not a.passed]
-        reason = (
-            "all rubric criteria passed"
-            if not failed
-            else f"failed rubric criteria: {', '.join(failed)}"
-        )
-        return self.result(
-            reason=reason,
-            assertions=assertions,
+        return self.aggregate_result(
+            assertions,
+            passed_reason="all rubric criteria passed",
+            failed_reason="failed rubric criteria",
             details={
                 "model": self.model_name,
                 "judge_tokens": usage["prompt_tokens"] + usage["completion_tokens"],

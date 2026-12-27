@@ -33,14 +33,9 @@ class StateCheckGrader(BaseGrader):
             assertion_details.append(
                 {"name": key, "expected": expected_value, "actual": actual_value, "passed": passed}
             )
-        failed = [item.name for item in assertions if not item.passed]
-        reason = (
-            "state check passed"
-            if not failed
-            else f"state check failed: {', '.join(failed)}"
-        )
-        return self.result(
-            reason=reason,
-            assertions=assertions,
+        return self.aggregate_result(
+            assertions,
+            passed_reason="state check passed",
+            failed_reason="state check failed",
             details={"assertion_details": assertion_details},
         )

@@ -48,14 +48,11 @@ class ToolCallsGrader(BaseGrader):
             for item, assertion in zip(required, assertions)
             if not assertion.passed
         ]
-        reason = (
-            "all required tool calls matched"
-            if not missing
-            else f"missing required tool calls: {', '.join(missing)}"
-        )
-        return self.result(
-            reason=reason,
-            assertions=assertions,
+        return self.aggregate_result(
+            assertions,
+            passed_reason="all required tool calls matched",
+            failed_reason="missing required tool calls",
+            failed_names=missing,
             details={
                 "required_tools": [str(item.get("tool")) for item in required],
                 "matched": matched_calls,

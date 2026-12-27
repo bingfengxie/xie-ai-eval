@@ -9,6 +9,7 @@ from typing import Any
 from ..config import GraderConfig, TasksConfig
 from ..domain import Task
 from ..domain.status import SuiteKind
+from ..domain.task import validate_kinds
 from ..errors import TasksError
 
 _STANDARD_TASK_FIELDS = {
@@ -21,8 +22,6 @@ _STANDARD_TASK_FIELDS = {
     "reference_solution",
     "metadata",
 }
-
-_VALID_KINDS = {"capability", "regression"}
 
 
 def _read_jsonl_rows(path: Path) -> list[Any]:
@@ -115,18 +114,10 @@ def _to_task(row: Any, index: int, path: Path, base_dir: Path) -> Task:
         raise TasksError(f"{path}: row {line_no} missing input field 'input'")
 
     kinds = row.get("kinds")
-    if not isinstance(kinds, list) or not kinds:
-        raise TasksError(
-            f"{path}: row {line_no} kinds must be a non-empty list"
-        )
-    for kind in kinds:
-        if kind not in _VALID_KINDS:
-            raise TasksError(
-                f"{path}: row {line_no} kinds has invalid value {kind!r}; "
-                "allowed: capability, regression"
-            )
-    if len(set(kinds)) != len(kinds):
-        raise TasksError(f"{path}: row {line_no} kinds must not contain duplicates")
+    try:
+        kinds = validate_kinds(kinds)
+    except ValueError as exc:
+        raise TasksError(f"{path}: row {line_no} {exc}") from exc
 
     metadata = row.get("metadata", {})
     if metadata is None:

@@ -40,7 +40,7 @@ def _match_list_items(
     return False
 
 
-def _is_subset(expected: Any, actual: Any) -> bool:
+def is_subset(expected: Any, actual: Any) -> bool:
     """Return True when ``actual`` contains every part of ``expected``.
 
     Mappings match recursively; lists match unordered and one-to-one (so
@@ -48,18 +48,14 @@ def _is_subset(expected: Any, actual: Any) -> bool:
     """
     if isinstance(expected, dict):
         return isinstance(actual, dict) and all(
-            key in actual and _is_subset(value, actual[key])
+            key in actual and is_subset(value, actual[key])
             for key, value in expected.items()
         )
     if isinstance(expected, list):
         return isinstance(actual, list) and _match_list_items(
-            expected, actual, 0, set(), _is_subset
+            expected, actual, 0, set(), is_subset
         )
     return json_equal(expected, actual)
-
-
-def is_subset(expected: Any, actual: Any) -> bool:
-    return _is_subset(expected, actual)
 
 
 def _to_number(value: Any) -> float | None:
@@ -77,6 +73,23 @@ def _to_number(value: Any) -> float | None:
 
 def _has_glob(value: str) -> bool:
     return any(char in value for char in "*?[")
+
+
+def _match_glob_segments(pattern: str, value: str) -> bool:
+    """Path-aware glob: ``*`` and ``?`` never cross a ``/`` boundary.
+
+    ``src/auth/*`` matches ``src/auth/login.ts`` but not
+    ``src/auth/sub/login.ts`` because each ``/``-separated segment is matched
+    independently with the same segment count.
+    """
+    pattern_parts = pattern.split("/")
+    value_parts = value.split("/")
+    if len(pattern_parts) != len(value_parts):
+        return False
+    return all(
+        fnmatch.fnmatchcase(value_part, pattern_part)
+        for pattern_part, value_part in zip(pattern_parts, value_parts)
+    )
 
 
 def _apply_comparison(operator: str, bound_text: str, actual: Any) -> bool:
@@ -105,7 +118,8 @@ def params_match(expected: Any, actual: Any) -> bool:
 
     Supports exact values, recursive subsets for mappings/lists, comparison
     constraints on strings (``<=100``, ``<5``, ``>=1``, ``>0``, ``!=x``) and
-    glob wildcards on strings (``src/auth/*``).
+    path-aware glob wildcards on strings (``src/auth/*`` matches
+    ``src/auth/login.ts`` but not ``src/auth/sub/login.ts``).
     """
     actual = decode_json_string(actual)
     if isinstance(expected, dict):
@@ -122,5 +136,5 @@ def params_match(expected: Any, actual: Any) -> bool:
         if comparison is not None:
             return _apply_comparison(comparison.group(1), comparison.group(2), actual)
         if _has_glob(expected):
-            return isinstance(actual, str) and fnmatch.fnmatchcase(actual, expected)
+            return isinstance(actual, str) and _match_glob_segments(expected, actual)
     return json_equal(expected, actual)

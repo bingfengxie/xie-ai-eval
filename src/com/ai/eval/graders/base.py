@@ -95,3 +95,28 @@ class BaseGrader(ABC):
             assertions=assertion_list,
             details=details or {},
         )
+
+    def aggregate_result(
+        self,
+        assertions: list[AssertionResult],
+        *,
+        passed_reason: str,
+        failed_reason: str,
+        details: dict[str, Any] | None = None,
+        failed_names: list[str] | None = None,
+    ) -> GraderResult:
+        """Build the standard pass/fail GraderResult from per-Assertion verdicts.
+
+        ``passed_reason`` is used verbatim when every Assertion passes;
+        otherwise ``failed_reason`` is suffixed with the comma-separated failed
+        Assertion names (or ``failed_names`` when the caller labels failures
+        differently, e.g. the raw tool name).
+        """
+        if failed_names is None:
+            failed_names = [a.name for a in assertions if not a.passed]
+        reason = (
+            passed_reason
+            if not failed_names
+            else f"{failed_reason}: {', '.join(failed_names)}"
+        )
+        return self.result(reason=reason, assertions=assertions, details=details)

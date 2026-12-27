@@ -2,6 +2,10 @@
 >
 > Status: Implemented in M1 (tickets #2–#12).
 
+> **历史归档 / 已被取代**
+>
+> 本 spec 描述的是 M1（tickets #2–#12）的实现状态；其中 suite/task 配置字段与 Grader 集合（如 `report.pass_k`、suite 级 `graders`、`metadata.graders`、旧 Grader 类型 `outcome` / `llm_judge` / `exact_match` 等）已被 GitHub issue [#13](https://github.com/bingfengxie/Xie-AI-Eval/issues/13)（tickets #14–#16）重构取代。当前配置与 Grader 以 `README.md`、`GLOSSARY.md`、`docs/技术方案设计文档.md` 为准。
+
 
 ## Problem Statement
 
