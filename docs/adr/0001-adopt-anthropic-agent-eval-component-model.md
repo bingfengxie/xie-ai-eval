@@ -16,7 +16,7 @@ We align xie-ai-eval with the component model from Anthropic's "Demystifying eva
 
 The configuration shape evolved after this ADR was written; the decisions above are kept as the historical record, while current config is documented in the README and `docs/技术方案设计文档.md`:
 
-- The suite config now requires a non-empty string `version`, references one or more standard `tasks.jsonl` files via `tasks:` (each entry only `path`), and no longer has suite-level `graders`, `tags`, `dataset` or `report.pass_k`.
+- The suite config now requires a non-empty string `version`, references one or more standard `tasks.jsonl` / `tasks.json` files via `tasks:` (each entry only `path`), and no longer has suite-level `graders`, `tags`, `dataset` or `report.pass_k`.
 - Trial count and the reporting k are a single suite-level `trials: {passK: N}`.
 - Tasks declare `kinds` (`capability` / `regression`) and own their inline `graders`; the production Grader set is `tool_calls`, `state_check`, `llm_rubric`, `transcript`, `deterministic_tests` (`static_analysis` deferred).
 - The `datasets/` package was renamed to `tasks/` (`TasksConfig`, `load_tasks`, `TasksError`, `tasks_fingerprint`).

@@ -29,7 +29,7 @@ xie-ai-eval 是一个**专业 AI Agent 评测 harness**，领域模型对齐 Ant
 | Environment | `environments/` | 可插拔生命周期：`prepare` / `reset` / `observe_outcome` / `cleanup` |
 | Reference solution | `Task.reference_solution` | 已知可解参考解，可包含 `output` / `transcript` / `outcome` |
 | Agent harness | `agent_harness/` | 被测 Agent 接入方式：`otel` 或 `http` |
-| Evaluation suite | `config/models.py` (`EvaluationSuiteConfig`) | 一份 YAML 配置 + 一个或多个 `tasks.jsonl` 引用；加载后按 `kind` 过滤为 Task 集 |
+| Evaluation suite | `config/models.py` (`EvaluationSuiteConfig`) | 一份 YAML 配置 + 一个或多个 `tasks.jsonl` / `tasks.json` 引用；加载后按 `kind` 过滤为 Task 集 |
 
 ---
 
@@ -70,7 +70,7 @@ description: Activity creation capability suite
 version: "1.0.0"                     # 必填字符串；run 记录保存为 suite_version
 kind: capability                     # capability | regression，默认 capability
 
-tasks:                               # 引用一个或多个标准 tasks.jsonl（仅 path）
+tasks:                               # 引用一个或多个标准 tasks.jsonl / tasks.json（仅 path）
   - path: tasks.jsonl                # 相对配置文件目录解析
 
 agent_harness:
@@ -125,7 +125,7 @@ alerting:
 output_dir: runs
 ```
 
-标准 `tasks.jsonl` 每行一个 Task，顶层字段与顺序为 `id`、`kinds`、`input`、`expected`、`context`（可选）、`graders`、`reference_solution`（可选）、`metadata`；`kinds` 与 `graders` 必填，Grader 配置完整内联在 Task 中：
+标准 `tasks.jsonl` 每行一个 Task，或 `tasks.json` 为一个 Task 数组；顶层字段与顺序为 `id`、`kinds`、`input`、`expected`、`context`（可选）、`graders`、`reference_solution`（可选）、`metadata`；`kinds` 与 `graders` 必填，Grader 配置完整内联在 Task 中：
 
 ```json
 {"id": "act-create-001", "kinds": ["capability"], "input": "新建活动...", "expected": ["活动名", "开始时间"], "graders": [{"type": "tool_calls", "required": [{"tool": "create_big_activity_with_products", "params": {"name": "中秋节16", "budget": 1000}}]}, {"type": "llm_rubric", "rubric": "../prompts/final_answer_quality.md", "assertions": ["回答包含活动名称 中秋节16"]}], "metadata": {"expected_tools": ["create_big_activity_with_products"], "expected_arguments": {}}}
@@ -134,7 +134,8 @@ output_dir: runs
 说明：
 
 - suite 必填 `version`（非空字符串）；移除 `dataset` / `graders` / `tags` / `report`，严格校验会拒绝这些旧字段。
-- `tasks:` 只支持标准 `tasks.jsonl`；`TasksConfig` 仅保留 `path`，`field_map` / `format` / `limit` / `encoding` 等旧选项已被移除并被拒绝。
+- `tasks:` 只支持标准 `tasks.jsonl` 或 `tasks.json`（JSON 文件内容为 Task 数组）；`TasksConfig` 仅保留 `path`，`field_map` / `format` / `limit` / `encoding` 等旧选项已被移除并被拒绝。
+- 开发期间可用 JSON 数组编写 Task，上线时用 `scenarios/json_tools.py` 互转：`json_tools.py toJson tasks.jsonl` / `json_tools.py toJsonl tasks.json`（也支持 `-s source -t target`）。
 - `kind` 是 suite 单值属性；加载时按 `suite.kind in task.kinds` 过滤，过滤后为空会直接失败。
 - `trials.passK`：整数 ≥ 1，默认 1；Task 级 trials 覆盖已移除；报告只展示 k = passK 的 pass@k / pass^k。
 - `kind: regression` 且未显式配置 `alerting.thresholds` 时，默认对 `overall_pass_rate` 使用阈值 `1.0`；`kind: capability` 默认不产生告警。
@@ -391,6 +392,7 @@ Scoring / pass@k / pass^k / Alerts
 
 ```text
 scenarios/
+├── json_tools.py       # Task 文件 JSON 数组 <-> JSONL 转换工具
 └── act_agent/
     ├── suites/         # act_agent_otel.yaml / act_agent_live.yaml
     ├── tasks/          # act_agent_activity.jsonl

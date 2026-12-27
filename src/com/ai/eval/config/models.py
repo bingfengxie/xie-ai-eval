@@ -20,7 +20,7 @@ class _StrictModel(BaseModel):
 
 
 class TasksConfig(_StrictModel):
-    """A reference to one standard-format ``tasks.jsonl`` file.
+    """A reference to one standard-format ``tasks.jsonl`` / ``tasks.json`` file.
 
     Only ``path`` is supported; the file is resolved relative to the suite
     configuration directory by the loader.  Legacy dataset options such as

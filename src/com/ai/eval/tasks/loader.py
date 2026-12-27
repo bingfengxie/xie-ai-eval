@@ -1,4 +1,4 @@
-"""Standard-format task file loading (JSONL only)."""
+"""Standard-format task file loading (JSON array or JSONL)."""
 
 from __future__ import annotations
 
@@ -24,11 +24,15 @@ _STANDARD_TASK_FIELDS = {
 }
 
 
-def _read_jsonl_rows(path: Path) -> list[Any]:
+def _read_text(path: Path) -> str:
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except OSError as exc:
         raise TasksError(f"cannot read task file {path}: {exc}") from exc
+
+
+def _read_jsonl_rows(path: Path) -> list[Any]:
+    text = _read_text(path)
 
     rows: list[Any] = []
     for line_no, line in enumerate(text.splitlines(), start=1):
@@ -39,6 +43,20 @@ def _read_jsonl_rows(path: Path) -> list[Any]:
         except json.JSONDecodeError as exc:
             raise TasksError(f"{path}:{line_no}: invalid JSONL row: {exc}") from exc
     return rows
+
+
+def _read_json_rows(path: Path) -> list[Any]:
+    text = _read_text(path)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise TasksError(f"{path}: invalid JSON: {exc}") from exc
+    if not isinstance(data, list):
+        raise TasksError(
+            f"{path}: JSON task file must be an array of tasks, "
+            f"got {type(data).__name__}"
+        )
+    return data
 
 
 def _resolve_llm_rubric_rubric(raw: dict, base_dir: Path) -> dict:
@@ -143,9 +161,10 @@ def _to_task(row: Any, index: int, path: Path, base_dir: Path) -> Task:
 
 
 def load_tasks(configs: list[TasksConfig], *, kind: SuiteKind) -> list[Task]:
-    """Load every Task from the referenced ``tasks.jsonl`` files.
+    """Load every Task from the referenced task files.
 
-    - Only standard ``.jsonl`` files are accepted.
+    - Standard ``.jsonl`` (one Task per line) and ``.json`` (array of Tasks)
+      files are accepted.
     - Task rows are validated against the standard top-level field set.
     - Duplicate Task ids across files fail with the conflicting id and sources.
     - Tasks are filtered by ``suite.kind in task.kinds``; an empty filtered
@@ -161,10 +180,15 @@ def load_tasks(configs: list[TasksConfig], *, kind: SuiteKind) -> list[Task]:
         path = Path(config.path).expanduser()
         if not path.exists():
             raise TasksError(f"task file not found: {path}")
-        if path.suffix.lower() != ".jsonl":
-            raise TasksError(f"task file must be a standard .jsonl file: {path}")
-
-        rows = _read_jsonl_rows(path)
+        suffix = path.suffix.lower()
+        if suffix == ".jsonl":
+            rows = _read_jsonl_rows(path)
+        elif suffix == ".json":
+            rows = _read_json_rows(path)
+        else:
+            raise TasksError(
+                f"task file must be a standard .jsonl or .json file: {path}"
+            )
         if not rows:
             raise TasksError(f"task file {path} contains no tasks")
 

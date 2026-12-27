@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -119,7 +120,44 @@ def test_duplicate_task_ids_across_files_reports_conflict_and_sources(
     assert "b.jsonl" in message
 
 
-def test_non_jsonl_file_rejected(tmp_path: Path) -> None:
+def test_loads_standard_json_array(tmp_path: Path) -> None:
+    path = tmp_path / "tasks.json"
+    path.write_text(
+        json.dumps(
+            [_row("a"), _row("b", kinds=["capability", "regression"])],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    tasks = _load(path)
+    assert [task.id for task in tasks] == ["a", "b"]
+
+    jsonl_path = write_jsonl(tmp_path / "tasks.jsonl", [_row("a"), _row("b")])
+    assert tasks_fingerprint(tasks[:1]) == tasks_fingerprint(_load(jsonl_path)[:1])
+
+
+def test_json_non_array_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "tasks.json"
+    path.write_text('{"id": "a"}', encoding="utf-8")
+    with pytest.raises(TasksError, match="array of tasks"):
+        _load(path)
+
+
+def test_malformed_json_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "bad.json"
+    path.write_text('[{"id": "a"', encoding="utf-8")
+    with pytest.raises(TasksError, match="invalid JSON"):
+        _load(path)
+
+
+def test_empty_json_array_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "tasks.json"
+    path.write_text("[]", encoding="utf-8")
+    with pytest.raises(TasksError, match="contains no tasks"):
+        _load(path)
+
+
+def test_unsupported_extension_rejected(tmp_path: Path) -> None:
     path = tmp_path / "tasks.yaml"
     path.write_text("[]", encoding="utf-8")
     with pytest.raises(TasksError, match=".jsonl"):
