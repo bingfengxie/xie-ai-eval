@@ -62,11 +62,14 @@ async def test_scenario_suite_runs_e2e_and_records_suite_version(
         assert {trial.trial_id for trial in outcome.trials} == {
             f"{task.id}#trial-1" for task in tasks
         }
+        expected_metrics = {
+            f"{task.id}#trial-1": {grader.type for grader in task.graders}
+            for task in tasks
+        }
         for trial in outcome.trials:
-            assert {metric.metric for metric in trial.metrics} == {
-                "tool_calls",
-                "llm_rubric",
-            }
+            assert {metric.metric for metric in trial.metrics} == expected_metrics[
+                trial.trial_id
+            ]
 
         persisted = store.get_run(run_id)
         assert persisted is not None
