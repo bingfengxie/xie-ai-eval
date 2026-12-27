@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS runs (
     error TEXT
 );
 
+-- Suite version recorded per run (additive/idempotent for existing tables).
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS suite_version TEXT;
+
 -- Legacy pre-Trial tables (samples/sample_metrics/sample_hitl) are removed to
 -- recreate the Trial-based schema (approved migration strategy).
 DROP TABLE IF EXISTS sample_metrics CASCADE;

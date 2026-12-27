@@ -4,10 +4,12 @@ description: >
   Requires act-agent to export OTLP/HTTP to this platform (see
   scenarios/act_agent/drivers/act_agent_live_driver.py).
 
+version: "1.0.0"
+
 kind: capability
 
-dataset:
-  path: ../datasets/act_agent_activity.jsonl
+tasks:
+  - path: ../tasks/act_agent_activity.jsonl
 
 agent_harness:
   type: otel
@@ -79,6 +81,9 @@ graders:
   #     model: deepseek-flash
   #     api_key: XIE_EVAL_KEY
 
+trials:
+  passK: 1
+
 budget:
   max_seconds: 600
   max_tokens: 500000
@@ -101,4 +106,3 @@ alerting:
   fail_on_alert: false
 
 output_dir: runs
-tags: [act-agent, activity, otel, live]

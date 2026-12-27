@@ -6,8 +6,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
-from .task import Task
 from .status import TrialStatus
+from .task import Task
 from .trace import AgentRunResult
 
 
@@ -49,7 +49,7 @@ class TrialResult(BaseModel):
     outcome: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def _fill_identity(self) -> "TrialResult":
+    def _fill_identity(self) -> TrialResult:
         if not self.task_id:
             self.task_id = self.task.id
         if not self.trial_id:

@@ -7,21 +7,19 @@ import json
 from pathlib import Path
 from typing import Any
 
-from pydantic import Field
-
+from com.ai.eval.agent_harness.base import AgentHarness
 from com.ai.eval.config import (
-    DatasetConfig,
-    GraderConfig,
     AgentHarnessConfig,
     EvaluationSuiteConfig,
+    GraderConfig,
+    TasksConfig,
 )
 from com.ai.eval.domain import (
-    Task,
     AgentRunResult,
+    Task,
     Transcript,
 )
 from com.ai.eval.graders.base import EvalContext
-from com.ai.eval.agent_harness.base import AgentHarness
 
 
 class FixedAgentHarness(AgentHarness):
@@ -107,7 +105,7 @@ def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> Path:
 
 
 def make_suite_config(
-    dataset_path: str | Path,
+    tasks_path: str | Path,
     *,
     agent_harness: AgentHarnessConfig | None = None,
     graders: list[GraderConfig] | None = None,
@@ -115,8 +113,9 @@ def make_suite_config(
 ) -> EvaluationSuiteConfig:
     payload: dict[str, Any] = {
         "name": "unit-task",
-        "dataset": DatasetConfig(path=str(dataset_path)),
-        "target": target or AgentHarnessConfig(type="otel", name="unit"),
+        "version": "1.0.0",
+        "tasks": [TasksConfig(path=str(tasks_path))],
+        "agent_harness": agent_harness or AgentHarnessConfig(type="otel", name="unit"),
         "graders": graders or [GraderConfig(type="contains")],
     }
     payload.update(overrides)
@@ -137,6 +136,7 @@ def make_context(
     cfg = config or GraderConfig(type="contains")
     task = Task(
         id="s1",
+        kinds=["capability"],
         input="question",
         expected=expected,
         metadata=metadata or {},

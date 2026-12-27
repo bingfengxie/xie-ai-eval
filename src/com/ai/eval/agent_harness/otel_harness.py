@@ -26,7 +26,7 @@ import time
 import uuid
 from typing import Any
 
-from ..domain import Task, HitlInfo, AgentRunResult, Transcript
+from ..domain import AgentRunResult, HitlInfo, Task, Transcript
 from ..hitl import (
     aggregate_hitl_state,
     build_hitl_chain,

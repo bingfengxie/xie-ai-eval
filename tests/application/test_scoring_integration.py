@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from com.ai.eval.application import EvalPlatform
@@ -10,11 +9,11 @@ from com.ai.eval.config import (
     AgentHarnessConfig,
     BudgetConfig,
     ConcurrencyConfig,
-    DatasetConfig,
     EvaluationSuiteConfig,
     GraderConfig,
     RetryConfig,
     ScoringConfig,
+    TasksConfig,
 )
 from com.ai.eval.domain import Task
 from com.ai.eval.execution.engine import ExecutionEngine
@@ -111,11 +110,12 @@ async def test_engine_task_metadata_graders_reference_and_override() -> None:
 async def test_platform_persists_assertions_and_scoring(store: PostgresStore, tmp_path: Path, monkeypatch) -> None:
     dataset_path = write_jsonl(
         tmp_path / "tasks.jsonl",
-        [{"id": "t1", "input": "q", "expected": "ok"}],
+        [{"id": "t1", "input": "q", "expected": "ok", "kinds": ["capability"]}],
     )
     config = EvaluationSuiteConfig(
         name="main-seam",
-        dataset=DatasetConfig(path=str(dataset_path)),
+        version="1.0.0",
+        tasks=[TasksConfig(path=str(dataset_path))],
         agent_harness=AgentHarnessConfig(type="otel", name="fake"),
         graders=[
             GraderConfig(

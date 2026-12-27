@@ -9,7 +9,6 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from ..config import EvaluationSuiteConfig
-from ..datasets import load_dataset
 from ..domain import (
     AgentRunResult,
     GraderResult,
@@ -21,6 +20,7 @@ from ..execution import evaluate_metrics
 from ..graders import create_graders
 from ..graders.resolution import graders_for_task
 from ..graders.scoring import compute_weighted_score
+from ..tasks import load_tasks
 
 TaskValidationStatus = Literal["passed", "failed", "skipped"]
 
@@ -170,7 +170,7 @@ async def validate_suite(
     failed/invalid Grader result) marks the Task failed; missing reference
     solutions are skipped unless ``require_all`` is set.
     """
-    tasks = load_dataset(config.dataset)
+    tasks = load_tasks(config.tasks, kind=config.kind)
     graders = create_graders(config.graders)
     results: list[TaskValidationResult] = []
 

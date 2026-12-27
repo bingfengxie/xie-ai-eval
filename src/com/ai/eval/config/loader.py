@@ -69,7 +69,8 @@ def _resolve_paths(config: EvaluationSuiteConfig, base_dir: Path) -> EvaluationS
             candidate = base_dir / candidate
         return str(candidate.resolve())
 
-    config.dataset.path = resolve(config.dataset.path)
+    for tasks_config in config.tasks:
+        tasks_config.path = resolve(tasks_config.path)
     config.output_dir = resolve(config.output_dir)
     otel = config.agent_harness.otel
     if otel is not None:

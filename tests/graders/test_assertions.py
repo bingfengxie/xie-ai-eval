@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from typing import Any
 
 from com.ai.eval.config import GraderConfig
 from com.ai.eval.domain import Transcript, TranscriptStep

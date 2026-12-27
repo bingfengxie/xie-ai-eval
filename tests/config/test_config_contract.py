@@ -9,7 +9,6 @@ import pytest
 from com.ai.eval.config import (
     AgentHarnessConfig,
     EvaluationSuiteConfig,
-    GraderConfig,
     load_suite_config,
     load_suite_config_from_dict,
 )
@@ -19,8 +18,9 @@ from com.ai.eval.errors import ConfigError
 def _suite_yaml(grader_section: str, budget_section: str = "") -> str:
     return f"""
 name: config-contract-suite
-dataset:
-  path: data.jsonl
+version: "1.0.0"
+tasks:
+  - path: data.jsonl
 agent_harness:
   type: otel
   otel: {{service_name: demo}}
@@ -50,7 +50,8 @@ def test_load_from_dict_accepts_canonical_graders(tmp_path: Path) -> None:
     config = load_suite_config_from_dict(
         {
             "name": "dict-suite",
-            "dataset": {"path": "data.jsonl"},
+            "version": "1.0.0",
+            "tasks": [{"path": "data.jsonl"}],
             "agent_harness": {"type": "otel"},
             "graders": [{"type": "exact_match"}],
         },

@@ -10,13 +10,13 @@ import pytest
 
 from com.ai.eval.domain import AgentRunResult, EvaluationRun, Task, TrialResult
 from com.ai.eval.reporting import (
+    build_summary,
     export_badcases,
     render_html,
     render_markdown,
     render_metrics_csv,
     render_trials_csv,
 )
-from com.ai.eval.reporting import build_summary
 from com.ai.eval.reporting.artifacts import write_run_artifacts
 
 
@@ -71,7 +71,7 @@ async def test_summary_includes_task_and_pass_metrics() -> None:
     assert by_k[3].insufficient_trials == 1
 
 
-async def test_markdown_html_show_pass_metrics_and_respect_report_pass_k() -> None:
+async def test_markdown_html_show_pass_metrics_for_single_pass_k() -> None:
     results = [
         _trial("t1", 1, True),
         _trial("t1", 2, True),
@@ -81,17 +81,17 @@ async def test_markdown_html_show_pass_metrics_and_respect_report_pass_k() -> No
     assert "Task pass rate" in markdown
     assert "pass@1" in markdown
     assert "pass^1" in markdown
-    assert "pass@2" in markdown
+    assert "pass@2" not in markdown
 
     html = render_html(run, results)
     assert "Task pass rate" in html
     assert "pass@1" in html
-    assert "pass@2" in html
+    assert "pass@2" not in html
 
-    filtered_run = _run(results, config={"report": {"pass_k": [1]}})
-    filtered = render_markdown(filtered_run, results)
-    assert "pass@1" in filtered
-    assert "pass@2" not in filtered
+    k2_run = _run(results, config={"trials": {"passK": 2}})
+    k2 = render_markdown(k2_run, results)
+    assert "pass@2" in k2
+    assert "pass@1" not in k2
 
 
 async def test_csv_and_badcase_include_trial_identity(tmp_path) -> None:

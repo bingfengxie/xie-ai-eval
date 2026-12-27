@@ -30,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("command failed command=%s error=%s", args.command, exc)
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    except Exception:  # noqa: BLE001 - unexpected failures must reach the log
+    except Exception:
         logger.exception("command crashed command=%s", args.command)
         raise
     except KeyboardInterrupt:

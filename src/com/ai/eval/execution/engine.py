@@ -70,14 +70,6 @@ class ExecutionEngine:
     def _graders_for_task(self, task: Task) -> list[BaseGrader]:
         return graders_for_task(self.graders, task)
 
-    def _trials_for_task(self, task: Task) -> int:
-        raw = task.metadata.get("trials")
-        if raw is None:
-            return self.trials
-        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
-            raise ConfigError(f"task metadata.trials must be an integer >= 1, got {raw!r}")
-        return raw
-
     async def run(self, tasks: list[Task]) -> list[TrialResult]:
         token = set_run_id(self.run_id)
         try:
@@ -90,7 +82,7 @@ class ExecutionEngine:
             return []
         budget = BudgetTracker(self.budget_config)
         semaphore = asyncio.Semaphore(self.concurrency.max_concurrency)
-        trials_by_task = {task.id: self._trials_for_task(task) for task in tasks}
+        trials_by_task = {task.id: self.trials for task in tasks}
         shards = split_tasks(tasks, self.concurrency.shards)
         total = sum(trials_by_task.values())
         completed = 0

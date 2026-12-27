@@ -5,9 +5,7 @@ from __future__ import annotations
 import pytest
 
 from com.ai.eval.config import (
-    ConcurrencyConfig,
     EvaluationSuiteConfig,
-    ReportConfig,
     load_suite_config,
 )
 from com.ai.eval.domain import AgentRunResult, Task, TrialResult
@@ -42,62 +40,63 @@ def test_trial_identity_defaults_from_task() -> None:
     assert trial.trial_id == "t1#trial-1"
 
 
-def test_config_trials_report_and_parallel_trials(tmp_path) -> None:
+def test_config_trials_pass_k_and_parallel_trials(tmp_path) -> None:
     config = EvaluationSuiteConfig(
         name="multi",
-        dataset={"path": "data.jsonl"},
+        version="1.0.0",
+        tasks=[{"path": "data.jsonl"}],
         agent_harness={"type": "otel"},
         graders=[{"type": "contains"}],
     )
-    assert config.trials == 1
+    assert config.trials.passK == 1
     assert config.concurrency.parallel_trials is False
-    assert config.report.pass_k == []
 
     path = tmp_path / "suite.yaml"
     path.write_text(
         """
 name: multi
-dataset: {path: data.jsonl}
+version: "1.0.0"
+tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
 graders: [{type: contains}]
-trials: 3
+trials: {passK: 3}
 concurrency: {parallel_trials: true, max_concurrency: 4}
-report: {pass_k: [1, 2]}
 """,
         encoding="utf-8",
     )
     loaded = load_suite_config(path)
-    assert loaded.trials == 3
+    assert loaded.trials.passK == 3
     assert loaded.concurrency.parallel_trials is True
-    assert loaded.report.pass_k == [1, 2]
 
     bad = tmp_path / "bad.yaml"
     bad.write_text(
         """
 name: bad
-dataset: {path: data.jsonl}
+version: "1.0.0"
+tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
 graders: [{type: contains}]
-trials: 0
+trials: {passK: 0}
 """,
         encoding="utf-8",
     )
     with pytest.raises(ConfigError):
         load_suite_config(bad)
 
-    bad_report = tmp_path / "bad-report.yaml"
-    bad_report.write_text(
+    scalar = tmp_path / "scalar.yaml"
+    scalar.write_text(
         """
 name: bad
-dataset: {path: data.jsonl}
+version: "1.0.0"
+tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
 graders: [{type: contains}]
-report: {pass_k: [0]}
+trials: 3
 """,
         encoding="utf-8",
     )
     with pytest.raises(ConfigError):
-        load_suite_config(bad_report)
+        load_suite_config(scalar)
 
 
 def test_pass_at_k_and_pass_pow_k_combinatorics() -> None:

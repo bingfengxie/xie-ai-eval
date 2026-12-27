@@ -39,7 +39,8 @@ def _graders():
 def test_config_default_and_yaml_environment(tmp_path) -> None:
     config = EvaluationSuiteConfig(
         name="env",
-        dataset={"path": "data.jsonl"},
+        version="1.0.0",
+        tasks=[{"path": "data.jsonl"}],
         agent_harness={"type": "otel"},
         graders=[{"type": "contains"}],
     )
@@ -51,7 +52,8 @@ def test_config_default_and_yaml_environment(tmp_path) -> None:
     path.write_text(
         """
 name: env
-dataset: {path: data.jsonl}
+version: "1.0.0"
+tasks: [{path: data.jsonl}]
 agent_harness: {type: otel}
 graders: [{type: contains}]
 environment:

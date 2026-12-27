@@ -15,11 +15,11 @@ from com.ai.eval.config import (
     AgentHarnessConfig,
     BudgetConfig,
     ConcurrencyConfig,
-    DatasetConfig,
     EvaluationSuiteConfig,
     GraderConfig,
     RetryConfig,
     ScoringConfig,
+    TasksConfig,
     load_suite_config,
 )
 from com.ai.eval.domain import (
@@ -80,6 +80,7 @@ def _run(
     results: list[TrialResult],
     *,
     kind: str = "capability",
+    pass_k: int = 1,
 ) -> EvaluationRun:
     summary = build_summary(
         results,
@@ -91,7 +92,7 @@ def _run(
         task_name="suite",
         target_name="harness",
         status="completed",
-        config={"kind": kind},
+        config={"kind": kind, "trials": {"passK": pass_k}},
         summary=summary,
     )
 
@@ -99,7 +100,8 @@ def _run(
 def test_suite_kind_config_default_yaml_and_validation(tmp_path: Path) -> None:
     config = EvaluationSuiteConfig(
         name="kind",
-        dataset={"path": "data.jsonl"},
+        version="1.0.0",
+        tasks=[{"path": "data.jsonl"}],
         agent_harness={"type": "otel"},
         graders=[{"type": "contains"}],
     )
@@ -110,8 +112,9 @@ def test_suite_kind_config_default_yaml_and_validation(tmp_path: Path) -> None:
         yaml.safe_dump(
             {
                 "name": "reg",
+                "version": "1.0.0",
                 "kind": "regression",
-                "dataset": {"path": "data.jsonl"},
+                "tasks": [{"path": "data.jsonl"}],
                 "agent_harness": {"type": "otel"},
                 "graders": [{"type": "contains"}],
             }
@@ -125,8 +128,9 @@ def test_suite_kind_config_default_yaml_and_validation(tmp_path: Path) -> None:
         yaml.safe_dump(
             {
                 "name": "bad",
+                "version": "1.0.0",
                 "kind": "smoke",
-                "dataset": {"path": "data.jsonl"},
+                "tasks": [{"path": "data.jsonl"}],
                 "agent_harness": {"type": "otel"},
                 "graders": [{"type": "contains"}],
             }
@@ -199,10 +203,8 @@ def test_reports_and_summary_csv_present_kind_and_new_metrics(tmp_path: Path) ->
     assert row["task_pass_rate"] == "0.500000"
     assert row["pass_at_k_1"] == "0.750000"
     assert row["pass_pow_k_1"] == "0.750000"
-    assert row["pass_at_k_2"] == "1.000000"
-    assert row["pass_pow_k_2"] == "0.000000"
-    assert row["pass_evaluated_tasks_2"] == "1"
-    assert row["pass_insufficient_trials_2"] == "1"
+    assert "pass_at_k_2" not in row
+    assert "pass_pow_k_2" not in row
 
 
 def test_compare_aligns_multi_trial_results_by_task_id() -> None:
@@ -221,9 +223,9 @@ def test_compare_aligns_multi_trial_results_by_task_id() -> None:
         _trial("t2", 2, False),
     ]
     comparison = compare_runs(
-        _run("base", baseline_results, kind="regression"),
+        _run("base", baseline_results, kind="regression", pass_k=2),
         baseline_results,
-        _run("cand", candidate_results, kind="regression"),
+        _run("cand", candidate_results, kind="regression", pass_k=2),
         candidate_results,
     )
 
@@ -245,9 +247,7 @@ def test_compare_aligns_multi_trial_results_by_task_id() -> None:
     assert comparison["summary"]["trial_pass_rate_delta"] == pytest.approx(-0.6)
 
     pass_by_k = {row["k"]: row for row in comparison["pass_metrics"]}
-    assert pass_by_k[1]["baseline_pass_at_k"] == pytest.approx(5 / 6)
-    assert pass_by_k[1]["candidate_pass_at_k"] == pytest.approx(1 / 6)
-    assert pass_by_k[1]["pass_at_k_delta"] == pytest.approx(-2 / 3)
+    assert set(pass_by_k) == {2}
     assert pass_by_k[2]["baseline_pass_at_k"] == pytest.approx(1.0)
     assert pass_by_k[2]["candidate_pass_at_k"] == pytest.approx(1 / 3)
     assert pass_by_k[2]["pass_at_k_delta"] == pytest.approx(-2 / 3)
@@ -265,17 +265,36 @@ def test_compare_aligns_multi_trial_results_by_task_id() -> None:
     assert "pass@2" in html_report
 
 
+def test_compare_shows_each_runs_own_pass_k() -> None:
+    baseline_results = [_trial("t1", 1, True)]
+    candidate_results = [_trial("t1", 1, True), _trial("t1", 2, False)]
+    comparison = compare_runs(
+        _run("base", baseline_results, pass_k=1),
+        baseline_results,
+        _run("cand", candidate_results, pass_k=2),
+        candidate_results,
+    )
+    pass_by_k = {row["k"]: row for row in comparison["pass_metrics"]}
+    assert set(pass_by_k) == {1, 2}
+    assert pass_by_k[1]["baseline_pass_at_k"] == pytest.approx(1.0)
+    assert pass_by_k[1]["candidate_pass_at_k"] == pytest.approx(0.5)
+    assert pass_by_k[2]["baseline_pass_at_k"] == pytest.approx(0.0)
+    assert pass_by_k[2]["baseline_insufficient_trials"] == 1
+    assert pass_by_k[2]["candidate_pass_at_k"] == pytest.approx(1.0)
+
+
 async def test_platform_regression_alert_and_report_artifacts(
     store: PostgresStore, tmp_path: Path, monkeypatch
 ) -> None:
     dataset_path = write_jsonl(
         tmp_path / "tasks.jsonl",
-        [{"id": "t1", "input": "q", "expected": "ok"}],
+        [{"id": "t1", "input": "q", "expected": "ok", "kinds": ["regression"]}],
     )
     config = EvaluationSuiteConfig(
         name="regression-suite",
+        version="1.0.0",
         kind="regression",
-        dataset=DatasetConfig(path=str(dataset_path)),
+        tasks=[TasksConfig(path=str(dataset_path))],
         agent_harness=AgentHarnessConfig(type="otel", name="fake"),
         graders=[GraderConfig(type="contains", name="answer", params={"expected": "ok"})],
         scoring=ScoringConfig(mode="binary"),
