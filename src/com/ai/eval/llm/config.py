@@ -2,7 +2,7 @@
 
 All LLM call sites in xie-ai-eval resolve their endpoint, model and API key
 through :class:`LlmConfig` so the defaults live in one place: DeepSeek (works
-from the local network) and the project ``XIE_EVAL_KEY`` from ``.env``.
+from the local network) and the project ``XIE_EVAL_LLM_API_KEY`` from ``.env``.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import Any
 
 DEFAULT_ENDPOINT = "https://api.deepseek.com/v1"
 DEFAULT_MODEL = "deepseek-flash"
-DEFAULT_API_KEY_ENV = "XIE_EVAL_KEY"
+DEFAULT_API_KEY_ENV = "XIE_EVAL_LLM_API_KEY"
 
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -22,9 +22,9 @@ class LlmConfig:
     """Resolved connection settings for an OpenAI-compatible LLM.
 
     ``endpoint`` / ``model`` / ``api_key`` are optional; missing values fall
-    back to DeepSeek and ``XIE_EVAL_KEY``.  ``api_key`` may be either a literal
+    back to DeepSeek and ``XIE_EVAL_LLM_API_KEY``.  ``api_key`` may be either a literal
     key or the name of an environment variable (e.g. ``DEEPSEEK_API_KEY``); if
-    that variable is unset, ``XIE_EVAL_KEY`` is used as the final fallback.
+    that variable is unset, ``XIE_EVAL_LLM_API_KEY`` is used as the final fallback.
     """
 
     DEFAULT_ENDPOINT = DEFAULT_ENDPOINT

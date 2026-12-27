@@ -3,7 +3,7 @@
 No real act-agent process, no LLM call and no network access are required: the
 Agent harness is replaced with an in-process fake and the rubric Grader is kept
 off the network (empty candidate answer short-circuits before any HTTP, and
-``XIE_EVAL_KEY`` is removed from the environment for safety).
+``XIE_EVAL_LLM_API_KEY`` is removed from the environment for safety).
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ async def test_scenario_suite_runs_e2e_and_records_suite_version(
         "com.ai.eval.application.platform.build_agent_harness",
         lambda cfg, store=None: EmptyTraceHarness(),
     )
-    monkeypatch.delenv("XIE_EVAL_KEY", raising=False)
+    monkeypatch.delenv("XIE_EVAL_LLM_API_KEY", raising=False)
 
     platform = EvalPlatform(store=store)
     run_id = ""

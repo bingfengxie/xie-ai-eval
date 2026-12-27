@@ -144,7 +144,7 @@
   - `samples.csv` becomes `trials.csv`; `badcases.jsonl` retains filename and adds task_id, trial_index, grader/assertion details.
   - `compare` aligns by task_id and compares pass@k/pass^k plus per-Trial pass rate.
   - Existing commands (`run`, `reconcile`, `compare`, `reports`, `traces`, `show-trace`, `otlp-server`, `init-db`) remain; only `validate-suite` is added.
-- **API key configuration** (already implemented in workspace) remains: judge defaults to `XIE_EVAL_KEY` (root `.env`/env) with `params.api_key` precedence; not part of this spec's new scope but must not regress.
+- **API key configuration** (already implemented in workspace) remains: judge defaults to `XIE_EVAL_LLM_API_KEY` (root `.env`/env) with `params.api_key` precedence; not part of this spec's new scope but must not regress.
 
 ## Testing Decisions
 
@@ -182,6 +182,6 @@
 ## Further Notes
 
 - Implement in lockstep with the sibling act-agent project for the OTLP correlation rename (`X-Xie-Eval-Trial-Id` → `xie_eval.trial_id`) so live eval remains runnable.
-- Existing uncommitted improvements in the workspace (HITL multi-turn support, live driver session cleanup, act-agent `.env` precedence fix, judge API key default `XIE_EVAL_KEY`) must be preserved and adapted to the new Task/Trial terminology.
+- Existing uncommitted improvements in the workspace (HITL multi-turn support, live driver session cleanup, act-agent `.env` precedence fix, judge API key default `XIE_EVAL_LLM_API_KEY`) must be preserved and adapted to the new Task/Trial terminology.
 - Glossary (`GLOSSARY.md`) and ADR 0001 are the source of truth for domain vocabulary; use Task/Trial/Grader/Assertion/Transcript/Outcome/Environment/Reference solution/EvaluationSuite/AgentHarness consistently in code, docs, reports and tests.
 - Keep the design extensible for phase 2 additions (deterministic tests/static analysis graders, human grading/calibration, richer environment implementations).

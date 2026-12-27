@@ -7,8 +7,10 @@ from com.ai.eval.llm import (
     LlmConfig,
 )
 
+XIE_EVAL_LLM_API_KEY
+_llm_api_key
 
-def test_defaults_to_deepseek_and_xie_eval_key(monkeypatch) -> None:
+def test_defaults_to_deepseek_and_xie_eval_llm_api_key(monkeypatch) -> None:
     monkeypatch.setenv(DEFAULT_API_KEY_ENV, "sk-from-dotenv")
     cfg = LlmConfig()
     assert cfg.endpoint == "https://api.deepseek.com/v1"
@@ -38,7 +40,7 @@ def test_api_key_env_var_name_resolves(monkeypatch) -> None:
     assert cfg.api_key == "sk-deepseek"
 
 
-def test_unset_api_key_env_name_falls_back_to_xie_eval_key(monkeypatch) -> None:
+def test_unset_api_key_env_name_falls_back_to_xie_eval_llm_api_key(monkeypatch) -> None:
     monkeypatch.delenv("MISSING_KEY", raising=False)
     monkeypatch.setenv(DEFAULT_API_KEY_ENV, "sk-from-dotenv")
     cfg = LlmConfig(api_key="MISSING_KEY")

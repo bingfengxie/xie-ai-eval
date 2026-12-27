@@ -1,6 +1,6 @@
 """Minimal project ``.env`` loader (no external dependency).
 
-The project root ``.env`` holds local-only settings such as ``XIE_EVAL_KEY``.
+The project root ``.env`` holds local-only settings such as ``XIE_EVAL_LLM_API_KEY``.
 Values already present in the process environment always win, matching the
 common dotenv convention.
 """

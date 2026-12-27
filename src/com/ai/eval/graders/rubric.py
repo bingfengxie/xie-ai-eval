@@ -169,7 +169,7 @@ class LlmRubricGrader(BaseGrader):
             return self._fail_all("candidate answer is empty")
         if not self.llm.configured:
             return self._fail_all(
-                "llm_rubric api_key not configured (set api_key or XIE_EVAL_KEY)"
+                "llm_rubric api_key not configured (set api_key or XIE_EVAL_LLM_API_KEY)"
             )
 
         prompt = self._build_prompt(context)
