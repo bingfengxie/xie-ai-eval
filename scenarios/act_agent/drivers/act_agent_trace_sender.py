@@ -1,10 +1,15 @@
-"""Emit one standard OTLP/HTTP trace for the act-agent activity-creation case.
+"""Emit one standard OTLP/HTTP trace derived from the current task's metadata.
 
 This is a deterministic stand-in for an OTel-instrumented agent: it builds a
 real ``ExportTraceServiceRequest`` protobuf and POSTs it to the receiver using
 the standard OTLP/HTTP wire format.  It is used by the example target config as
 ``agent_command`` so the full pipeline (trace export -> receive -> persist ->
 evaluate) runs offline.
+
+The emitted tool name, tool arguments and final answer are driven by
+``XIE_EVAL_TASK_METADATA`` (``expected_tools`` / ``expected_arguments`` /
+``expected_activity`` / ``confirmation``), so switching the suite's task file
+does not require editing this sender.
 
 Environment supplied by OtelAgentHarness:
     XIE_EVAL_TRIAL_ID, XIE_EVAL_TASK_INPUT, XIE_EVAL_TASK_METADATA
@@ -59,24 +64,104 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def main() -> int:
-    trial_id = os.environ.get("XIE_EVAL_TRIAL_ID", "act-create-001#trial-1")
-    metadata = json.loads(os.environ.get("XIE_EVAL_TASK_METADATA") or "{}")
-    endpoint = os.environ.get(
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://127.0.0.1:4318/v1/traces"
-    )
+_TOOL_ACTIONS = {
+    "create_big_activity_with_products": "已成功创建大活动及商品活动，确认创建成功。",
+    "create_big_activity": "已成功创建大活动，确认创建成功。",
+    "create_product_activity": "已成功创建商品活动，确认商品活动创建成功。",
+    "update_big_activity": "已成功更新大活动，确认修改成功。",
+    "update_product_activity": "已成功更新商品活动，确认修改成功。",
+    "delete_big_activity": "已成功删除大活动，确认删除大活动。",
+    "delete_product_activity": "已成功删除商品活动，确认删除商品活动。",
+    "list_big_activities": "查询大活动成功。",
+    "list_product_activities": "查询商品活动成功。",
+    "get_big_activity": "查询大活动成功。",
+    "get_product_activity": "查询商品活动成功。",
+}
 
-    expected_args = (
-        (metadata.get("expected_arguments") or {}).get(
-            "create_big_activity_with_products"
-        )
-        or {}
-    )
-    activity = metadata.get("expected_activity") or {}
-    products = list(activity.get("products") or expected_args.get("productActivitiesJson") or [])
+_FIELD_LABELS = {
+    "name": "活动名称",
+    "actType": "活动类型",
+    "startTime": "开始时间",
+    "endTime": "结束时间",
+    "audienceScope": "活动人群",
+    "budget": "预算",
+    "poiId": "POI",
+    "skuId": "SKU",
+    "upc": "UPC",
+    "productDiscountJson": "商品优惠",
+    "collectionDiscountJson": "集合优惠",
+    "operator": "操作人",
+    "price": "折扣价格",
+    "actId": "大活动 ID",
+    "id": "ID",
+}
 
-    # Match the act-mcp contract: nested payloads are JSON strings.
-    tool_args = dict(expected_args)
+
+def _render_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    return _json(value)
+
+
+def _render_fields(values: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    for key, value in values.items():
+        label = _FIELD_LABELS.get(key, key)
+        if key in ("productActivitiesJson", "products") and isinstance(value, list):
+            lines.append("商品活动：")
+            for index, product in enumerate(value, start=1):
+                if not isinstance(product, dict):
+                    lines.append(f"- 商品{index} {_render_value(product)}")
+                    continue
+                fields = "，".join(
+                    f"{_FIELD_LABELS.get(k, k)} {_render_value(v)}"
+                    for k, v in product.items()
+                )
+                lines.append(f"- 商品{index}：{fields}")
+        elif key == "budget" and not isinstance(value, (dict, list)):
+            lines.append(f"{label} {value} 元")
+        else:
+            lines.append(f"{label} {_render_value(value)}")
+    return lines
+
+
+def _resolve_tool(metadata: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    expected_arguments = metadata.get("expected_arguments") or {}
+    expected_tools = metadata.get("expected_tools") or []
+    tool_name = (
+        str(expected_tools[0])
+        if expected_tools
+        else next(iter(expected_arguments), "create_big_activity_with_products")
+    )
+    raw_args = expected_arguments.get(tool_name) or {}
+    if not isinstance(raw_args, dict):
+        raw_args = {}
+    return tool_name, dict(raw_args)
+
+
+def _build_final_answer(
+    tool_name: str,
+    raw_args: dict[str, Any],
+    metadata: dict[str, Any],
+    run_id: str,
+) -> str:
+    lines = [
+        _TOOL_ACTIONS.get(tool_name, f"已调用工具 {tool_name} 完成任务。")
+    ]
+    confirmation = metadata.get("confirmation")
+    if confirmation:
+        lines.append(str(confirmation).replace("{{run_id}}", run_id))
+    render_args = raw_args or (metadata.get("expected_activity") or {})
+    if render_args:
+        lines.extend(_render_fields(render_args))
+    return "\n".join(lines)
+
+
+def _serialise_tool_args(raw_args: dict[str, Any]) -> dict[str, Any]:
+    """Match the act-mcp contract: nested payloads are JSON strings."""
+    tool_args = dict(raw_args)
     if isinstance(tool_args.get("productActivitiesJson"), list):
         serialised_products = []
         for product in tool_args["productActivitiesJson"]:
@@ -85,38 +170,72 @@ def main() -> int:
                 item["productDiscountJson"] = _json(item["productDiscountJson"])
             serialised_products.append(item)
         tool_args["productActivitiesJson"] = _json(serialised_products)
-    tool_args.setdefault("collectionDiscountJson", "{}")
-    tool_args.setdefault("operator", "mcp-agent")
-
-    product_rows = "\n".join(
-        "| {} | {} | {} | `{}` |".format(
-            product.get("poiId", ""),
-            product.get("skuId", ""),
-            product.get("upc", ""),
-            _json(product.get("productDiscountJson") or {"price": 0.7}),
+    if isinstance(tool_args.get("productDiscountJson"), dict):
+        tool_args["productDiscountJson"] = _json(tool_args["productDiscountJson"])
+    if isinstance(tool_args.get("collectionDiscountJson"), dict):
+        tool_args["collectionDiscountJson"] = _json(
+            tool_args["collectionDiscountJson"]
         )
-        for product in products
+    if "collectionDiscountJson" not in tool_args and tool_args:
+        tool_args["collectionDiscountJson"] = "{}"
+    if "operator" not in tool_args and tool_args:
+        tool_args["operator"] = "mcp-agent"
+    return tool_args
+
+
+def _build_tool_output(
+    tool_name: str,
+    raw_args: dict[str, Any],
+    metadata: dict[str, Any],
+) -> dict[str, Any]:
+    activity = metadata.get("expected_activity") or {}
+    products = list(
+        activity.get("products") or raw_args.get("productActivitiesJson") or []
     )
-    final_answer = f"""**大活动**
+    if tool_name == "create_big_activity_with_products" or products:
+        return {
+            "bigActivity": {
+                "id": 16,
+                "name": activity.get("name") or raw_args.get("name", ""),
+                "actType": activity.get("actType") or raw_args.get("actType"),
+                "startTime": activity.get("startTime") or raw_args.get("startTime"),
+                "endTime": activity.get("endTime") or raw_args.get("endTime"),
+                "audienceScope": activity.get("audienceScope")
+                or raw_args.get("audienceScope"),
+                "budget": activity.get("budget") or raw_args.get("budget"),
+                "productCount": len(products),
+            },
+            "productActivities": [
+                {
+                    "id": 16 + index,
+                    "poiId": product.get("poiId"),
+                    "skuId": product.get("skuId"),
+                    "upc": product.get("upc"),
+                    "productDiscountJson": product.get("productDiscountJson"),
+                }
+                for index, product in enumerate(products)
+            ],
+        }
+    return {
+        "success": True,
+        "tool": tool_name,
+        "arguments": raw_args,
+    }
 
-| 字段 | 值 |
-| --- | --- |
-| ID | 16 |
-| 名称 | 中秋节16 |
-| 活动类型 | 2（折扣） |
-| 时间 | 2027-01-01 12:00:00 ~ 2027-02-15 23:59:00 |
-| 人群 | ALL（所有用户） |
-| 预算 | 1000 元 |
-| 商品活动数 | {len(products)} |
-| 操作人 | mcp-agent |
 
-**商品活动**
+def main() -> int:
+    trial_id = os.environ.get("XIE_EVAL_TRIAL_ID", "act-create-001#trial-1")
+    run_id = os.environ.get("XIE_EVAL_RUN_ID", "")
+    task_input = os.environ.get("XIE_EVAL_TASK_INPUT", "")
+    metadata = json.loads(os.environ.get("XIE_EVAL_TASK_METADATA") or "{}")
+    endpoint = os.environ.get(
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://127.0.0.1:4318/v1/traces"
+    )
 
-| ID | POI | SKU | UPC | 商品优惠 |
-| --- | --- | --- | --- | --- |
-{product_rows}
-
-说明：大活动与全部商品活动在同一事务内创建完成；商品活动自动继承类型并挂到 actId=16 下。"""
+    tool_name, raw_args = _resolve_tool(metadata)
+    tool_args = _serialise_tool_args(raw_args)
+    final_answer = _build_final_answer(tool_name, raw_args, metadata, run_id)
+    tool_output = _build_tool_output(tool_name, raw_args, metadata)
 
     trace_id = uuid.uuid4().hex
     root_id = uuid.uuid4().hex[:16]
@@ -157,7 +276,7 @@ def main() -> int:
             "xie_eval.trial_id": trial_id,
             "langsmith.metadata.session_id": f"session-{trial_id}",
             "langsmith.metadata.thread_id": f"thread-{trial_id}",
-            "gen_ai.prompt": _json({"messages": [{"role": "user", "content": os.environ.get("XIE_EVAL_TASK_INPUT", "")}]}),
+            "gen_ai.prompt": _json({"messages": [{"role": "user", "content": task_input}]}),
             "gen_ai.completion": _json(
                 {"messages": [{"type": "ai", "content": final_answer}]}
             ),
@@ -177,8 +296,8 @@ def main() -> int:
             "openinference.span.kind": "CHAIN",
             "langsmith.span.kind": "chain",
             "xie_eval.trial_id": trial_id,
-            "gen_ai.prompt": _json({"message": "新建活动 中秋节16"}),
-            "gen_ai.completion": _json({"skill": "act-mcp-combined-create"}),
+            "gen_ai.prompt": _json({"message": task_input}),
+            "gen_ai.completion": _json({"skill": f"act-mcp-{tool_name}"}),
         },
     )
 
@@ -198,7 +317,7 @@ def main() -> int:
             "gen_ai.operation.name": "chat",
             "xie_eval.trial_id": trial_id,
             "gen_ai.prompt": _json(
-                {"messages": [{"role": "user", "content": os.environ.get("XIE_EVAL_TASK_INPUT", "")}]}
+                {"messages": [{"role": "user", "content": task_input}]}
             ),
             "gen_ai.completion": _json(
                 {
@@ -221,7 +340,7 @@ def main() -> int:
     tool.trace_id = bytes.fromhex(trace_id)
     tool.span_id = bytes.fromhex(tool_id)
     tool.parent_span_id = bytes.fromhex(root_id)
-    tool.name = "create_big_activity_with_products"
+    tool.name = tool_name
     tool.start_time_unix_nano = now + 2_650_000_000
     tool.end_time_unix_nano = now + 4_150_000_000
     tool.status.CopyFrom(Status(code=Status.STATUS_CODE_OK))
@@ -230,33 +349,10 @@ def main() -> int:
         {
             "openinference.span.kind": "TOOL",
             "langsmith.span.kind": "tool",
-            "gen_ai.tool.name": "create_big_activity_with_products",
+            "gen_ai.tool.name": tool_name,
             "xie_eval.trial_id": trial_id,
             "gen_ai.prompt": _json(tool_args),
-            "gen_ai.completion": _json(
-                {
-                    "bigActivity": {
-                        "id": 16,
-                        "name": "中秋节16",
-                        "actType": 2,
-                        "startTime": "2027-01-01 12:00:00",
-                        "endTime": "2027-02-15 23:59:00",
-                        "audienceScope": "ALL",
-                        "budget": 1000,
-                        "productCount": len(products),
-                    },
-                    "productActivities": [
-                        {
-                            "id": 16 + index,
-                            "poiId": product.get("poiId"),
-                            "skuId": product.get("skuId"),
-                            "upc": product.get("upc"),
-                            "productDiscountJson": product.get("productDiscountJson"),
-                        }
-                        for index, product in enumerate(products)
-                    ],
-                }
-            ),
+            "gen_ai.completion": _json(tool_output),
         },
     )
 

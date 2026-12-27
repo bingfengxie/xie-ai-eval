@@ -8,7 +8,7 @@ version: "1.0.0"
 kind: capability
 
 tasks:
-  - path: ../tasks/act_agent_activity.jsonl
+  - path: ../tasks/act_agent_activity.json
 
 agent_harness:
   type: otel

@@ -7,8 +7,6 @@ from com.ai.eval.llm import (
     LlmConfig,
 )
 
-XIE_EVAL_LLM_API_KEY
-_llm_api_key
 
 def test_defaults_to_deepseek_and_xie_eval_llm_api_key(monkeypatch) -> None:
     monkeypatch.setenv(DEFAULT_API_KEY_ENV, "sk-from-dotenv")

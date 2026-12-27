@@ -237,4 +237,24 @@
             ]
         }
     ]
+},
+{
+    "id": "act-delete-001",
+    "kinds": [
+        "capability"
+    ],
+    "input": "删除名称为「中秋节16的大活动，并删除它下面的所有商品活动。请直接调用 delete_big_activity 工具执行删除，不要手写预览卡片，系统会自动弹出确认。",
+    "expected": [
+        "删除"
+    ],
+    "graders": [
+        {
+            "type": "tool_calls",
+            "required": [
+                {
+                    "tool": "delete_big_activity"
+                }
+            ]
+        }
+    ]
 }]
