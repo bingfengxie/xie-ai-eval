@@ -64,8 +64,8 @@ async def test_scenario_suite_runs_e2e_and_records_suite_version(
         }
         for trial in outcome.trials:
             assert {metric.metric for metric in trial.metrics} == {
-                "activity_created",
-                "final_answer_fields",
+                "tool_calls",
+                "llm_rubric",
             }
 
         persisted = store.get_run(run_id)

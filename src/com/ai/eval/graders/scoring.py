@@ -17,11 +17,10 @@ def compute_weighted_score(
     graders: Sequence[GraderConfig],
 ) -> float:
     """Combine Grader scores by configured weight (unused graders ignored)."""
-    by_name = {metric.metric: metric for metric in metrics}
+    by_metric = {metric.metric: metric for metric in metrics}
     weighted_pairs: list[tuple[float, float]] = []
     for grader in graders:
-        name = grader.effective_name()
-        metric = by_name.get(name)
+        metric = by_metric.get(grader.type)
         if metric is not None and grader.weight > 0:
             weighted_pairs.append((float(grader.weight), _clamp(metric.score)))
     total_weight = sum(weight for weight, _ in weighted_pairs)
@@ -41,11 +40,10 @@ def compute_task_score(
     - ``weighted``: weighted Grader score >= ``scoring.threshold``.
     - ``hybrid``: every Grader passes AND weighted score >= threshold.
     """
-    by_name = {metric.metric: metric for metric in metrics}
+    by_metric = {metric.metric: metric for metric in metrics}
     all_passed = True
     for grader in graders:
-        name = grader.effective_name()
-        metric = by_name.get(name)
+        metric = by_metric.get(grader.type)
         if metric is None or not metric.passed:
             all_passed = False
     weighted_score = compute_weighted_score(metrics, graders)

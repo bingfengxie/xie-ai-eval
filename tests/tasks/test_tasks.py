@@ -211,7 +211,7 @@ def test_graders_required_non_empty(tmp_path: Path) -> None:
             _load(path)
 
 
-def test_duplicate_grader_names_rejected(tmp_path: Path) -> None:
+def test_duplicate_grader_types_rejected(tmp_path: Path) -> None:
     path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
@@ -219,12 +219,12 @@ def test_duplicate_grader_names_rejected(tmp_path: Path) -> None:
                 "a",
                 graders=[
                     {"type": "transcript", "max_turns": 1},
-                    {"type": "state_check", "name": "transcript", "expect": {"x": 1}},
+                    {"type": "transcript", "max_turns": 2},
                 ],
             )
         ],
     )
-    with pytest.raises(TasksError, match="duplicate grader name"):
+    with pytest.raises(TasksError, match="duplicate grader type"):
         _load(path)
 
 

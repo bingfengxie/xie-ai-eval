@@ -159,14 +159,13 @@ def test_redact_config_removes_secrets() -> None:
 
 def test_grader_config_common_fields_and_defaults() -> None:
     cfg = GraderConfig(type="state_check", expect={"status": "done"})
-    assert cfg.effective_name() == "state_check"
+    assert cfg.type == "state_check"
     assert cfg.weight == 1.0
 
-    named = GraderConfig(
-        type="tool_calls", name="answer", required=[{"tool": "calc"}]
+    weighted = GraderConfig(
+        type="tool_calls", required=[{"tool": "calc"}], weight=2.5
     )
-    assert named.effective_name() == "answer"
-    assert named.weight == 1.0
+    assert weighted.weight == 2.5
 
 
 def test_grader_config_rejects_legacy_fields() -> None:
@@ -174,6 +173,7 @@ def test_grader_config_rejects_legacy_fields() -> None:
         {"type": "state_check", "expect": {"a": 1}, "params": {}},
         {"type": "transcript", "max_turns": 1, "threshold": 0.5},
         {"type": "state_check", "expect": {"a": 1}, "assertion_mode": "all"},
+        {"type": "state_check", "expect": {"a": 1}, "name": "answer"},
         {"type": "tool_calls", "required": True},
         {
             "type": "llm_rubric",

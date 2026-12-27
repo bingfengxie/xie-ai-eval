@@ -150,20 +150,20 @@ def test_metric_metas_derive_from_task_graders() -> None:
             id="t1",
             input="q",
             graders=[
-                GraderConfig(type="transcript", name="answer", max_turns=1, weight=2.0),
-                GraderConfig(type="state_check", name="state", expect={"a": 1}),
+                GraderConfig(type="transcript", max_turns=1, weight=2.0),
+                GraderConfig(type="state_check", expect={"a": 1}),
             ],
         ),
         Task(
             id="t2",
             input="q",
             graders=[
-                GraderConfig(type="transcript", name="answer", max_turns=2),
+                GraderConfig(type="transcript", max_turns=2),
             ],
         ),
     ]
     metas = metric_metas_from_tasks(tasks)
-    assert [meta.metric for meta in metas] == ["answer", "state"]
+    assert [meta.metric for meta in metas] == ["transcript", "state_check"]
     assert metas[0].weight == 2.0
     assert metas[0].grader == "transcript"
     assert metas[1].grader == "state_check"

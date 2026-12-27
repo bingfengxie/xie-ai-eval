@@ -203,7 +203,7 @@ async def test_noop_environment_is_default_and_does_not_change_behavior() -> Non
 
 async def test_outcome_is_exposed_to_grader_context() -> None:
     graders = create_graders(
-        [GraderConfig(type="state_check", name="state", expect={"answer": 42})]
+        [GraderConfig(type="state_check", expect={"answer": 42})]
     )
     result = AgentRunResult(trial_id="t1#trial-1", output="ok", status="success")
     metrics = await evaluate_metrics(

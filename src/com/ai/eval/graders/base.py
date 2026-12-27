@@ -29,7 +29,7 @@ class BaseGrader(ABC):
 
     def __init__(self, config: GraderConfig) -> None:
         self.config = config
-        self.name = config.effective_name()
+        self.name = config.type
         self.metric = self.name
 
     @property

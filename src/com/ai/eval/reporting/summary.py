@@ -29,21 +29,20 @@ class MetricMeta:
 def metric_metas_from_tasks(tasks: Sequence[Task]) -> list[MetricMeta]:
     """Derive summary metric metadata from the loaded Tasks' Grader configs.
 
-    Graders are keyed by their effective name across Tasks (first seen wins);
-    alerting thresholds keep working by Grader/metric name.
+    Graders are keyed by their type across Tasks (first seen wins);
+    alerting thresholds keep working by Grader type/metric name.
     """
     metas: list[MetricMeta] = []
     seen: set[str] = set()
     for task in tasks:
         for raw in task.graders or []:
             config = coerce_grader_config(raw)
-            name = config.effective_name()
-            if name in seen:
+            if config.type in seen:
                 continue
-            seen.add(name)
+            seen.add(config.type)
             metas.append(
                 MetricMeta(
-                    metric=name,
+                    metric=config.type,
                     grader=config.type,
                     weight=config.weight,
                 )

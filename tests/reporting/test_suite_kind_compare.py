@@ -291,7 +291,7 @@ async def test_platform_regression_alert_and_report_artifacts(
                 "expected": "ok",
                 "kinds": ["regression"],
                 "graders": [
-                    {"type": "tool_calls", "name": "answer", "required": [{"tool": "answer"}]}
+                    {"type": "tool_calls", "required": [{"tool": "answer"}]}
                 ],
             }
         ],

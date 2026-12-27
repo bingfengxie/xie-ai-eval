@@ -135,7 +135,6 @@ async def test_tool_calls_passes_on_required_tools_and_params(
                 "graders": [
                     {
                         "type": "tool_calls",
-                        "name": "flow",
                         "required": [
                             {"tool": "read_file", "params": {"path": "src/auth/*"}},
                             {"tool": "process_refund", "params": {"amount": "<=100"}},
@@ -183,7 +182,6 @@ async def test_tool_calls_glob_star_does_not_cross_path_segments(
                 "graders": [
                     {
                         "type": "tool_calls",
-                        "name": "flow",
                         "required": [
                             {"tool": "read_file", "params": {"path": "src/auth/*"}},
                         ],
@@ -223,7 +221,6 @@ async def test_tool_calls_fails_on_missing_tool_or_bad_params(
                 "graders": [
                     {
                         "type": "tool_calls",
-                        "name": "flow",
                         "required": [
                             {"tool": "read_file"},
                             {"tool": "process_refund", "params": {"amount": "<=100"}},
@@ -276,7 +273,6 @@ async def test_state_check_passes_and_fails_on_outcome_subset(
                 "graders": [
                     {
                         "type": "state_check",
-                        "name": "state",
                         "expect": {
                             "tickets": {"status": "resolved"},
                             "refunds": {"status": "processed"},
@@ -321,7 +317,6 @@ async def test_state_check_fails_when_outcome_missing(
                 "graders": [
                     {
                         "type": "state_check",
-                        "name": "state",
                         "expect": {"tickets": {"status": "resolved"}},
                     }
                 ],
@@ -365,7 +360,6 @@ async def test_llm_rubric_judges_each_criterion_via_fake_server(
                     "graders": [
                         {
                             "type": "llm_rubric",
-                            "name": "final_answer",
                             "rubric": "be accurate",
                             "assertions": ["回答包含活动名称", "回答包含 POI"],
                             "endpoint": server.endpoint(),
@@ -405,7 +399,6 @@ async def test_llm_rubric_fails_cleanly_on_malformed_judge_response(
                     "graders": [
                         {
                             "type": "llm_rubric",
-                            "name": "final_answer",
                             "rubric": "be accurate",
                             "assertions": ["回答包含活动名称"],
                             "endpoint": server.endpoint(),
@@ -441,7 +434,7 @@ async def test_transcript_max_turns_pass_and_fail(
                 "kinds": ["capability"],
                 "input": "q",
                 "expected": None,
-                "graders": [{"type": "transcript", "name": "turns", "max_turns": 2}],
+                "graders": [{"type": "transcript", "max_turns": 2}],
             }
         ],
     )
@@ -486,7 +479,6 @@ async def test_deterministic_tests_runs_through_environment(
                 "graders": [
                     {
                         "type": "deterministic_tests",
-                        "name": "auth",
                         "required": ["test_a.py", "test_b.py"],
                     }
                 ],
@@ -528,7 +520,6 @@ async def test_deterministic_tests_unsupported_on_noop_environment(
                 "graders": [
                     {
                         "type": "deterministic_tests",
-                        "name": "auth",
                         "required": ["test_a.py"],
                     }
                 ],
@@ -564,7 +555,6 @@ async def test_validate_suite_fails_deterministic_tests_explicitly(
                 "graders": [
                     {
                         "type": "deterministic_tests",
-                        "name": "auth",
                         "required": ["test_a.py"],
                     }
                 ],
@@ -594,13 +584,13 @@ async def test_scoring_modes_without_per_grader_required(
                 "input": "q",
                 "expected": None,
                 "graders": [
-                    {"type": "transcript", "name": "loose", "max_turns": 5, "weight": 2.0},
-                    {"type": "transcript", "name": "strict", "max_turns": 1, "weight": 1.0},
+                    {"type": "transcript", "max_turns": 5, "weight": 2.0},
+                    {"type": "tool_calls", "required": [{"tool": "missing"}], "weight": 1.0},
                 ],
             }
         ],
     )
-    # trace with 2 LLM steps: loose passes, strict fails -> weighted score 2/3.
+    # trace with 2 LLM steps: transcript passes, tool_calls fails -> weighted score 2/3.
     monkeypatch.setattr(
         "com.ai.eval.application.platform.build_agent_harness",
         lambda cfg, store=None: TraceHarness(
@@ -633,7 +623,7 @@ async def test_scoring_modes_without_per_grader_required(
         write_reports=False,
     )
     try:
-        # strict fails -> all-pass requirement fails even though weighted score passes.
+        # tool_calls fails -> all-pass requirement fails even though weighted score passes.
         assert hybrid.trials[0].passed is False
     finally:
         store.delete_run(hybrid.run.id)
@@ -651,7 +641,7 @@ async def test_summary_metric_metas_derive_from_task_graders_and_alerts(
                 "input": "q",
                 "expected": None,
                 "graders": [
-                    {"type": "transcript", "name": "turns", "max_turns": 1},
+                    {"type": "transcript", "max_turns": 1},
                 ],
             }
         ],
@@ -665,7 +655,7 @@ async def test_summary_metric_metas_derive_from_task_graders_and_alerts(
     try:
         summary = outcome.run.summary
         assert summary is not None
-        assert [metric.metric for metric in summary.metrics] == ["turns"]
+        assert [metric.metric for metric in summary.metrics] == ["transcript"]
         assert summary.metrics[0].grader == "transcript"
         report = Path(outcome.artifacts["report_md"]).read_text()
         assert "Required" not in report

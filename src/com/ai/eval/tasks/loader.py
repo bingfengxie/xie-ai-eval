@@ -84,12 +84,11 @@ def _parse_graders(raw: Any, line_no: int, path: Path, base_dir: Path) -> list[G
             raise TasksError(
                 f"{path}: row {line_no} graders[{index}] is invalid: {exc}"
             ) from exc
-        name = config.effective_name()
-        if name in seen:
+        if config.type in seen:
             raise TasksError(
-                f"{path}: row {line_no} has duplicate grader name {name!r}"
+                f"{path}: row {line_no} has duplicate grader type {config.type!r}"
             )
-        seen.add(name)
+        seen.add(config.type)
         graders.append(config)
     return graders
 

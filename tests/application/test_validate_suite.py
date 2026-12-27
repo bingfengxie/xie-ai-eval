@@ -148,8 +148,8 @@ async def test_validate_suite_consumes_reference_output_transcript_and_outcome(
                     "outcome": {"status": "completed"},
                 },
                 "graders": [
-                    {"type": "transcript", "name": "process", "max_turns": 1},
-                    {"type": "state_check", "name": "state", "expect": {"status": "completed"}},
+                    {"type": "transcript", "max_turns": 1},
+                    {"type": "state_check", "expect": {"status": "completed"}},
                 ],
             }
         ],
@@ -165,7 +165,7 @@ async def test_validate_suite_consumes_reference_output_transcript_and_outcome(
     task = outcome.tasks[0]
     assert task.status == "passed"
     assert task.validated is True
-    assert [metric.metric for metric in task.metrics] == ["process", "state"]
+    assert [metric.metric for metric in task.metrics] == ["transcript", "state_check"]
     assert all(
         assertion.passed
         for metric in task.metrics
@@ -189,7 +189,7 @@ async def test_validate_suite_reports_assertion_failure_and_invalid_reference(
                     "outcome": {"status": "failed"},
                 },
                 "graders": [
-                    {"type": "state_check", "name": "state", "expect": {"status": "completed"}},
+                    {"type": "state_check", "expect": {"status": "completed"}},
                 ],
             },
             {
@@ -198,7 +198,7 @@ async def test_validate_suite_reports_assertion_failure_and_invalid_reference(
                 "input": "broken",
                 "expected": "ok",
                 "reference_solution": {"outcome": "not-an-object"},
-                "graders": [{"type": "transcript", "name": "process", "max_turns": 1}],
+                "graders": [{"type": "transcript", "max_turns": 1}],
             },
         ],
     )
@@ -278,7 +278,7 @@ def test_cli_validate_suite_exit_codes_and_output(
                 "input": "q",
                 "expected": "ok",
                 "reference_solution": {"output": "ok", "outcome": {"status": "completed"}},
-                "graders": [{"type": "state_check", "name": "state", "expect": {"status": "completed"}}],
+                "graders": [{"type": "state_check", "expect": {"status": "completed"}}],
             }
         ],
     )
@@ -288,7 +288,7 @@ def test_cli_validate_suite_exit_codes_and_output(
     output = capsys.readouterr().out
     assert code == 0
     assert "Task t1: PASSED" in output
-    assert "Grader state" in output
+    assert "Grader state_check" in output
     assert "state_check" in output
     assert "Summary: 1 passed, 0 failed, 0 skipped" in output
 
@@ -300,7 +300,7 @@ def test_cli_validate_suite_exit_codes_and_output(
                 "input": "q",
                 "expected": "ok",
                 "reference_solution": {"output": "ok", "outcome": {"status": "open"}},
-                "graders": [{"type": "state_check", "name": "state", "expect": {"status": "completed"}}],
+                "graders": [{"type": "state_check", "expect": {"status": "completed"}}],
             }
         ],
     )
@@ -319,7 +319,7 @@ def test_cli_validate_suite_exit_codes_and_output(
                 "id": "t1",
                 "input": "q",
                 "expected": "ok",
-                "graders": [{"type": "transcript", "name": "process", "max_turns": 1}],
+                "graders": [{"type": "transcript", "max_turns": 1}],
             }
         ],
     )
@@ -377,14 +377,14 @@ async def test_normal_run_ignores_reference_solution_and_marks_unvalidated(
                 "input": "q1",
                 "expected": "ok",
                 "reference_solution": {"output": "WRONG", "outcome": {"status": "completed"}},
-                "graders": [{"type": "transcript", "name": "process", "max_turns": 5}],
+                "graders": [{"type": "transcript", "max_turns": 5}],
             },
             {
                 "id": "without-ref",
                 "kinds": ["capability"],
                 "input": "q2",
                 "expected": "ok",
-                "graders": [{"type": "transcript", "name": "process", "max_turns": 5}],
+                "graders": [{"type": "transcript", "max_turns": 5}],
             },
         ],
     )

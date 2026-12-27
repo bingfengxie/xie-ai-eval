@@ -117,7 +117,7 @@ retries:
 
 alerting:
   thresholds:
-    activity_created: 0.85
+    tool_calls: 0.85
     overall_pass_rate: 0.80
   webhook_url: https://example.com/hooks/eval
   fail_on_alert: false
@@ -128,7 +128,7 @@ output_dir: runs
 标准 `tasks.jsonl` 每行一个 Task，顶层字段与顺序为 `id`、`kinds`、`input`、`expected`、`context`（可选）、`graders`、`reference_solution`（可选）、`metadata`；`kinds` 与 `graders` 必填，Grader 配置完整内联在 Task 中：
 
 ```json
-{"id": "act-create-001", "kinds": ["capability"], "input": "新建活动...", "expected": ["活动名", "开始时间"], "graders": [{"type": "tool_calls", "name": "activity_created", "required": [{"tool": "create_big_activity_with_products", "params": {"name": "中秋节16", "budget": 1000}}]}, {"type": "llm_rubric", "name": "final_answer_fields", "rubric": "../prompts/final_answer_quality.md", "assertions": ["回答包含活动名称 中秋节16"]}], "metadata": {"expected_tools": ["create_big_activity_with_products"], "expected_arguments": {}}}
+{"id": "act-create-001", "kinds": ["capability"], "input": "新建活动...", "expected": ["活动名", "开始时间"], "graders": [{"type": "tool_calls", "required": [{"tool": "create_big_activity_with_products", "params": {"name": "中秋节16", "budget": 1000}}]}, {"type": "llm_rubric", "rubric": "../prompts/final_answer_quality.md", "assertions": ["回答包含活动名称 中秋节16"]}], "metadata": {"expected_tools": ["create_big_activity_with_products"], "expected_arguments": {}}}
 ```
 
 说明：
@@ -152,7 +152,7 @@ output_dir: runs
 | `transcript` | 校验 LLM 步骤数不超过上限 | `max_turns` |
 | `deterministic_tests` | 通过 Environment 能力运行确定性测试 | `required: [test files]` |
 
-通用字段：`type`（必填）、`name`（可选，默认取 `type`）、`weight`（可选，默认 1.0）。旧 `params` / `threshold` / `assertion_mode` / 结构化 `assertions` / Grader 级布尔 `required` 均已移除并被拒绝。
+通用字段：`type`（必填）、`weight`（可选，默认 1.0）；Grader 指标名即 `type`（同一 Task 内不允许重复 `type`）。旧 `name` / `params` / `threshold` / `assertion_mode` / 结构化 `assertions` / Grader 级布尔 `required` 均已移除并被拒绝。
 
 `tool_calls.params` 支持：精确值、映射/列表递归子集、比较约束（`<=` / `<` / `>=` / `>` / `!=`，如 `"<=100"`）与字符串通配符（如 `"src/auth/*"`）。每个 required 工具调用产生一条 Assertion，全部匹配才通过。
 
@@ -173,7 +173,7 @@ output_dir: runs
   "input": "创建活动...",
   "expected": ["活动名", "开始时间", "结束时间"],
   "graders": [
-    {"type": "tool_calls", "name": "activity_created", "required": [{"tool": "create_big_activity_with_products"}]}
+    {"type": "tool_calls", "required": [{"tool": "create_big_activity_with_products"}]}
   ],
   "reference_solution": {
     "output": "创建成功",

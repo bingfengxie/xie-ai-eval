@@ -353,7 +353,7 @@ async def test_reconcile_attaches_late_resume_trace(
         id=trial_id,
         input="删除活动",
         expected=["已删除"],
-        graders=[GraderConfig(type="transcript", name="answer", max_turns=100)],
+        graders=[GraderConfig(type="transcript", max_turns=100)],
     )
     pending = TrialResult(
         task=task,
@@ -604,7 +604,7 @@ async def test_reconcile_backfills_preview_for_approved(
         id=trial_id,
         input="删除活动",
         expected=["已删除"],
-        graders=[GraderConfig(type="transcript", name="answer", max_turns=100)],
+        graders=[GraderConfig(type="transcript", max_turns=100)],
     )
     approved = TrialResult(
         task=task,
@@ -668,7 +668,7 @@ async def test_reconcile_expires_stale_pending(store: PostgresStore) -> None:
         id=trial_id,
         input="删除活动",
         expected=["取消"],
-        graders=[GraderConfig(type="transcript", name="answer", max_turns=100)],
+        graders=[GraderConfig(type="transcript", max_turns=100)],
     )
     pending = TrialResult(
         task=task,
@@ -715,7 +715,7 @@ async def test_cancelled_result_is_evaluated_by_grader() -> None:
         hitl=HitlInfo(state="cancelled"),
     )
     evaluators = create_graders(
-        [GraderConfig(type="transcript", name="answer", max_turns=100)]
+        [GraderConfig(type="transcript", max_turns=100)]
     )
     metrics = await evaluate_metrics(task, result, evaluators)
     assert metrics[0].passed is True

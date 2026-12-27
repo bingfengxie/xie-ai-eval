@@ -231,14 +231,12 @@ _ALL_TYPE_FIELDS = {"required", "expect", "rubric", "assertions", "model", "endp
 class GraderConfig(_StrictModel):
     """One inline Grader configuration owned by a Task.
 
-    Common fields are ``type`` (required), optional ``name`` (defaults to
-    ``type``) and optional ``weight`` (default 1.0).  Each Grader type exposes
-    its own typed configuration below; unknown types and legacy fields are
-    rejected.
+    Common fields are ``type`` (required) and optional ``weight`` (default
+    1.0).  Each Grader type exposes its own typed configuration below; unknown
+    types and legacy fields are rejected.
     """
 
     type: str
-    name: str | None = None
     weight: float = Field(default=1.0, gt=0)
 
     # tool_calls / deterministic_tests
@@ -262,13 +260,6 @@ class GraderConfig(_StrictModel):
             available = ", ".join(sorted(GRADER_TYPES))
             raise ValueError(f"unknown grader type {value!r}; available: {available}")
         return key
-
-    @field_validator("name")
-    @classmethod
-    def _name_not_blank(cls, value: str | None) -> str | None:
-        if value is not None and not value.strip():
-            raise ValueError("grader name must not be empty")
-        return value.strip() if value is not None else None
 
     @field_validator("max_turns", mode="before")
     @classmethod
@@ -369,9 +360,6 @@ class GraderConfig(_StrictModel):
             raise ValueError(
                 "deterministic_tests grader required entries must be unique"
             )
-
-    def effective_name(self) -> str:
-        return self.name or self.type
 
 
 def coerce_grader_config(value: Any) -> GraderConfig:

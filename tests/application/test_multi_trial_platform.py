@@ -58,7 +58,7 @@ async def test_platform_runs_trials_and_persists_metrics_and_artifacts(
                 "expected": "ok",
                 "kinds": ["capability"],
                 "graders": [
-                    {"type": "tool_calls", "name": "answer", "required": [{"tool": "answer"}]}
+                    {"type": "tool_calls", "required": [{"tool": "answer"}]}
                 ],
             },
             {
@@ -67,7 +67,7 @@ async def test_platform_runs_trials_and_persists_metrics_and_artifacts(
                 "expected": "ok",
                 "kinds": ["capability"],
                 "graders": [
-                    {"type": "tool_calls", "name": "answer", "required": [{"tool": "answer"}]}
+                    {"type": "tool_calls", "required": [{"tool": "answer"}]}
                 ],
             },
         ],
