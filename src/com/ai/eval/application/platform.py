@@ -39,7 +39,6 @@ from ..logging_setup import (
 from ..reporting import (
     build_summary,
     derive_run_status,
-    metric_metas_from_tasks,
     render_html,
     render_markdown,
     render_metrics_csv,
@@ -55,10 +54,10 @@ from ..reporting import (
     export_badcases as build_badcases,
 )
 from ..storage import PostgresStore, RunStore, resolve_dsn
-from ..tasks import load_tasks, tasks_fingerprint
 from . import validation
 from .notifications import WebhookSender, default_webhook_sender, notify_webhook
 from .outcome import RunOutcome
+from .resolved import resolve_suite, resolve_suite_from_run
 from .run_ids import generate_run_id
 from .validation import SuiteValidationOutcome
 
@@ -134,7 +133,8 @@ class EvalPlatform:
             config.agent_harness.type,
             len(config.tasks),
         )
-        tasks = load_tasks(config.tasks, kind=config.kind)
+        suite = resolve_suite(config)
+        tasks = list(suite.tasks)
         logger.info(
             "tasks loaded run_id=%s suite=%s tasks=%d",
             run_id,
@@ -151,7 +151,7 @@ class EvalPlatform:
         if output_dir is not None:
             stored_config["output_dir"] = str(Path(output_dir).expanduser().resolve())
         stored_config["_tasks"] = {
-            "fingerprint": tasks_fingerprint(tasks),
+            "fingerprint": suite.fingerprint,
             "tasks": len(tasks),
         }
         run = EvaluationRun(
@@ -217,7 +217,7 @@ class EvalPlatform:
             finished_at = time.time()
             summary = build_summary(
                 results,
-                metric_metas_from_tasks(tasks),
+                suite.metric_metas,
                 thresholds=config.alerting.thresholds,
                 kind=config.kind,
                 started_at=started_at,
@@ -439,7 +439,11 @@ class EvalPlatform:
             raise EvalError(f"run not found: {run_id}")
         token = set_run_id(run.id)
         try:
-            config = _suite_config_from_run(run)
+            results = await asyncio.to_thread(
+                self.store.get_trial_results, run.id
+            )
+            suite = resolve_suite_from_run(run, results)
+            config = suite.config
             otel = config.agent_harness.otel
             if otel is None:
                 raise EvalError(
@@ -456,9 +460,6 @@ class EvalPlatform:
                 correlation.hitl.expire_after_s
                 if correlation is not None
                 else 86400.0
-            )
-            results = await asyncio.to_thread(
-                self.store.get_trial_results, run.id
             )
             reconciled = expired = 0
             changed = False
@@ -614,7 +615,7 @@ class EvalPlatform:
                 finished_at = time.time()
                 summary = build_summary(
                     results,
-                    metric_metas_from_tasks([result.task for result in results]),
+                    suite.metric_metas,
                     thresholds=config.alerting.thresholds,
                     kind=config.kind,
                     started_at=(
@@ -748,17 +749,3 @@ class EvalPlatform:
             traces = []
         chain = build_hitl_chain(traces)
         return chain or existing
-
-
-def _suite_config_from_run(run: EvaluationRun) -> EvaluationSuiteConfig:
-    payload = {
-        key: value
-        for key, value in run.config.items()
-        if not str(key).startswith("_")
-    }
-    try:
-        return EvaluationSuiteConfig.model_validate(payload)
-    except Exception as exc:
-        raise EvalError(
-            f"stored config for run {run.id} cannot be reloaded: {exc}"
-        ) from exc

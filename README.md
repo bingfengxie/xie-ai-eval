@@ -371,7 +371,7 @@ with EvalPlatform(dsn="postgresql://act:act@127.0.0.1:5432/xie_eval") as platfor
 CLI / Python API
       │
       ▼
-EvalPlatform ──► EvaluationSuiteConfig / load_tasks（tasks.jsonl）
+EvalPlatform ──► EvaluationSuiteConfig ──► resolve_suite()（ResolvedSuite：config + tasks + fingerprint + metric metas）
       │
       ▼
 ExecutionEngine ──► Task × Trial 调度 / Shards / Retry / Timeout / Budget

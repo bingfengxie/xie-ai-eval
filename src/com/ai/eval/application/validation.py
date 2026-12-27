@@ -19,7 +19,7 @@ from ..errors import EvalError
 from ..execution import evaluate_metrics
 from ..graders import create_graders
 from ..graders.scoring import compute_weighted_score
-from ..tasks import load_tasks
+from .resolved import resolve_suite
 
 TaskValidationStatus = Literal["passed", "failed", "skipped"]
 
@@ -169,7 +169,7 @@ async def validate_suite(
     failed/invalid Grader result) marks the Task failed; missing reference
     solutions are skipped unless ``require_all`` is set.
     """
-    tasks = load_tasks(config.tasks, kind=config.kind)
+    tasks = resolve_suite(config).tasks
     results: list[TaskValidationResult] = []
 
     for task in tasks:

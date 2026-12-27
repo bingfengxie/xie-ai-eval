@@ -35,7 +35,9 @@ def test_every_scenario_suite_declares_version_tasks_and_pass_k() -> None:
         assert isinstance(config.version, str) and config.version.strip()
         assert config.kind in ("capability", "regression")
         assert config.tasks
-        assert all(task.path.endswith(".jsonl") for task in config.tasks)
+        assert all(
+            task.path.endswith((".jsonl", ".json")) for task in config.tasks
+        )
         assert config.trials.passK >= 1
 
 
