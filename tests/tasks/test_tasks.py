@@ -211,7 +211,7 @@ def test_graders_required_non_empty(tmp_path: Path) -> None:
             _load(path)
 
 
-def test_duplicate_grader_types_rejected(tmp_path: Path) -> None:
+def test_duplicate_grader_types_allowed(tmp_path: Path) -> None:
     path = write_jsonl(
         tmp_path / "tasks.jsonl",
         [
@@ -224,8 +224,8 @@ def test_duplicate_grader_types_rejected(tmp_path: Path) -> None:
             )
         ],
     )
-    with pytest.raises(TasksError, match="duplicate grader type"):
-        _load(path)
+    tasks = _load(path)
+    assert [grader.type for grader in tasks[0].graders] == ["transcript", "transcript"]
 
 
 def test_unknown_grader_type_rejected(tmp_path: Path) -> None:

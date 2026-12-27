@@ -152,7 +152,7 @@ output_dir: runs
 | `transcript` | 校验 LLM 步骤数不超过上限 | `max_turns` |
 | `deterministic_tests` | 通过 Environment 能力运行确定性测试 | `required: [test files]` |
 
-通用字段：`type`（必填）、`weight`（可选，默认 1.0）；Grader 指标名即 `type`（同一 Task 内不允许重复 `type`）。旧 `name` / `params` / `threshold` / `assertion_mode` / 结构化 `assertions` / Grader 级布尔 `required` 均已移除并被拒绝。
+通用字段：`type`（必填）、`weight`（可选，默认 1.0）；Grader 指标名即 `type`。旧 `name` / `params` / `threshold` / `assertion_mode` / 结构化 `assertions` / Grader 级布尔 `required` 均已移除并被拒绝。
 
 `tool_calls.params` 支持：精确值、映射/列表递归子集、比较约束（`<=` / `<` / `>=` / `>` / `!=`，如 `"<=100"`）与字符串通配符（如 `"src/auth/*"`）。每个 required 工具调用产生一条 Assertion，全部匹配才通过。
 

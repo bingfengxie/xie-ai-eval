@@ -52,8 +52,6 @@ def test_every_scenario_task_has_inline_graders_with_valid_types() -> None:
             assert all(
                 grader.type in GRADER_TYPES for grader in task.graders
             ), f"{task.id} uses an unknown grader type"
-            types = [grader.type for grader in task.graders]
-            assert len(set(types)) == len(types), f"{task.id} has duplicate grader types"
 
 
 def test_every_scenario_tool_calls_grader_declares_required_tools() -> None:

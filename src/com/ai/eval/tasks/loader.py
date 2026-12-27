@@ -71,7 +71,6 @@ def _parse_graders(raw: Any, line_no: int, path: Path, base_dir: Path) -> list[G
             f"{path}: row {line_no} graders must be a non-empty list"
         )
     graders: list[GraderConfig] = []
-    seen: set[str] = set()
     for index, item in enumerate(raw):
         if not isinstance(item, dict):
             raise TasksError(
@@ -84,11 +83,6 @@ def _parse_graders(raw: Any, line_no: int, path: Path, base_dir: Path) -> list[G
             raise TasksError(
                 f"{path}: row {line_no} graders[{index}] is invalid: {exc}"
             ) from exc
-        if config.type in seen:
-            raise TasksError(
-                f"{path}: row {line_no} has duplicate grader type {config.type!r}"
-            )
-        seen.add(config.type)
         graders.append(config)
     return graders
 
