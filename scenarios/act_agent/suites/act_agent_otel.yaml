@@ -1,4 +1,4 @@
-name: act-agent-activity-create
+name: act-agent-base-capability-otel
 description: >
   Evaluate act-agent on the "create activity 中秋节16 with 2 product activities"
   task. Traces arrive as standard OTLP/HTTP and are correlated to the task.
@@ -43,7 +43,7 @@ agent_harness:
     poll_interval_s: 0.2
 
 trials:
-  passK: 1
+  passK: 3
 
 budget:
   max_seconds: 180

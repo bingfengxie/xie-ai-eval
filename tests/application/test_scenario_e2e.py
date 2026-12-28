@@ -58,13 +58,20 @@ async def test_scenario_suite_runs_e2e_and_records_suite_version(
         run_id = outcome.run.id
 
         assert outcome.run.suite_version == config.version
-        assert len(outcome.trials) == len(tasks)  # trials.passK == 1
-        assert {trial.trial_id for trial in outcome.trials} == {
-            f"{task.id}#trial-1" for task in tasks
-        }
-        expected_metrics = {
-            f"{task.id}#trial-1": {grader.type for grader in task.graders}
+        pass_k = config.trials.passK
+        assert len(outcome.trials) == len(tasks) * pass_k
+        expected_trial_ids = {
+            f"{task.id}#trial-{index}"
             for task in tasks
+            for index in range(1, pass_k + 1)
+        }
+        assert {trial.trial_id for trial in outcome.trials} == expected_trial_ids
+        expected_metrics = {
+            trial_id: {grader.type for grader in task.graders}
+            for task in tasks
+            for trial_id in (
+                f"{task.id}#trial-{index}" for index in range(1, pass_k + 1)
+            )
         }
         for trial in outcome.trials:
             assert {metric.metric for metric in trial.metrics} == expected_metrics[
@@ -75,7 +82,7 @@ async def test_scenario_suite_runs_e2e_and_records_suite_version(
         assert persisted is not None
         assert persisted.suite_version == config.version
         assert persisted.config["version"] == config.version
-        assert persisted.config["trials"] == {"passK": 1}
+        assert persisted.config["trials"] == {"passK": pass_k}
         assert persisted.config["_tasks"]["tasks"] == len(tasks)
     finally:
         if run_id:

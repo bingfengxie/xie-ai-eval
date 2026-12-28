@@ -1,4 +1,4 @@
-name: act-agent-activity-create-live
+name: act-agent-base-capability-live
 description: >
   Drive a real act-agent over HTTP and evaluate the OTLP trace it exports.
   Requires act-agent to export OTLP/HTTP to this platform (see
@@ -63,7 +63,7 @@ agent_harness:
     poll_interval_s: 0.5
 
 trials:
-  passK: 1
+  passK: 3
 
 budget:
   max_seconds: 600
