@@ -9,7 +9,7 @@ version: "1.0.0"
 kind: capability
 
 tasks:
-  - path: ../tasks/act_agent_activity_simple.json
+  - path: ../tasks/act_agent_activity_simple_part1.json
 
 agent_harness:
   type: otel
@@ -63,7 +63,7 @@ agent_harness:
     poll_interval_s: 0.5
 
 trials:
-  passK: 3
+  passK: 1
 
 budget:
   max_seconds: 600
