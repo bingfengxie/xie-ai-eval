@@ -1,7 +1,5 @@
-"""OTLP/HTTP ingestion: decode standard OTLP protobuf/JSON and expose a tiny
-receiver that stores spans in the evaluation database."""
+"""OTLP/HTTP payload decode/encode helpers."""
 
-from .decoder import decode_otlp, encode_otlp_response
-from .receiver import OtlpReceiver
+from .decoder import OtlpDecodeError, decode_otlp, encode_otlp_response
 
-__all__ = ["OtlpReceiver", "decode_otlp", "encode_otlp_response"]
+__all__ = ["OtlpDecodeError", "decode_otlp", "encode_otlp_response"]

@@ -12,11 +12,15 @@ class ConfigError(EvalError):
 
 
 class TasksError(EvalError):
-    """Invalid or unreadable evaluation task file."""
+    """Invalid or unreadable evaluation task."""
 
 
-class AgentHarnessError(EvalError):
-    """The system under test failed."""
+class ServiceError(EvalError):
+    """Business rule rejection (returned to callers as HTTP 400)."""
+
+
+class NotFoundError(EvalError):
+    """Requested resource does not exist (HTTP 404)."""
 
 
 class GraderError(EvalError):
@@ -25,11 +29,3 @@ class GraderError(EvalError):
 
 class StoreError(EvalError):
     """Persistence layer failure."""
-
-
-class BudgetExceeded(EvalError):
-    """The configured budget (tokens / cost / wall-clock) was exhausted."""
-
-    def __init__(self, reason: str) -> None:
-        super().__init__(reason)
-        self.reason = reason

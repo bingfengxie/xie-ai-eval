@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}xie-ai-eval{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="/runs">xie-ai-eval</a>
+    <nav>
+      <a href="/systems">被测系统</a>
+      <a href="/tasks">Task 管理</a>
+      <a href="/suites">Suite 管理</a>
+      <a href="/runs">Run</a>
+      <a href="/natural">自然数据</a>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

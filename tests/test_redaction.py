@@ -5,9 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from com.ai.eval.config import redact_config
 from com.ai.eval.redaction import REDACTED, redact_otel_span, redact_text, redact_value
-from com.ai.eval.storage import PostgresStore
 
 
 def test_redact_value_masks_sensitive_keys_and_preserves_counts() -> None:
@@ -63,23 +61,6 @@ def test_redact_text_masks_embedded_json_and_headers() -> None:
     )
 
 
-def test_redact_config_uses_six_star_mask() -> None:
-    payload = {
-        "api_key": "secret-1",
-        "nested": {"password": "secret-2", "model": "gpt"},
-        "token": "secret-3",
-        "options": {"max_tokens": 10},
-        "list": [{"secret": "x"}],
-    }
-    redacted = redact_config(payload)
-    assert redacted["api_key"] == "******"
-    assert redacted["nested"]["password"] == "******"
-    assert redacted["token"] == "******"
-    assert redacted["nested"]["model"] == "gpt"
-    assert redacted["options"]["max_tokens"] == 10
-    assert redacted["list"][0]["secret"] == "******"
-
-
 def test_redact_otel_span_masks_attributes_resource_events_and_status() -> None:
     span = {
         "attributes": {
@@ -111,59 +92,51 @@ def test_redact_otel_span_masks_attributes_resource_events_and_status() -> None:
     assert "sk-secret999999" not in out["status"]["message"]
 
 
-def test_save_otel_spans_redacts_before_persistence(store: PostgresStore) -> None:
+def test_ingest_redacts_before_persistence(db) -> None:
+    import json
+    import uuid
+
+    from com.ai.eval.ingest.service import IngestService
+    from tests.helpers import make_system
+
+    system = make_system(db, "redact-sys")
     trace_id = uuid.uuid4().hex + uuid.uuid4().hex[:8]
     span_id = uuid.uuid4().hex[:16]
-    try:
-        store.save_otel_spans(
-            [
-                {
-                    "trace_id": trace_id,
-                    "span_id": span_id,
-                    "parent_span_id": None,
-                    "name": "prepare_context",
-                    "start_time_unix_nano": 1_000,
-                    "end_time_unix_nano": 2_000,
-                    "status": {"code": 0, "message": "ok sk-secret123456"},
-                    "attributes": {
-                        "gen_ai.completion": json.dumps(
-                            {
-                                "settings": {
-                                    "llm_api_key": "sk-secret123456",
-                                    "langsmith_api_key": "ls-secret-abcdef",
-                                    "max_tokens": 4096,
-                                }
-                            }
-                        ),
-                        "authorization": "Bearer abcdef123456",
-                    },
-                    "resource": {"service.name": "act-agent"},
-                    "events": [
+    IngestService(db).ingest_spans(
+        [
+            {
+                "trace_id": trace_id,
+                "span_id": span_id,
+                "parent_span_id": None,
+                "name": "prepare_context",
+                "start_time_unix_nano": 1_000,
+                "end_time_unix_nano": 2_000,
+                "status": {"code": 0, "message": "ok sk-secret123456"},
+                "attributes": {
+                    "gen_ai.completion": json.dumps(
                         {
-                            "name": "event",
-                            "attributes": {"password": "event-secret"},
+                            "settings": {
+                                "llm_api_key": "sk-secret123456",
+                                "langsmith_api_key": "ls-secret-abcdef",
+                                "max_tokens": 4096,
+                            }
                         }
-                    ],
-                }
-            ]
-        )
-        trace = store.get_otel_trace(trace_id)
-        assert trace is not None
-        attrs = trace["spans"][0]["attributes"]
-        assert "sk-secret123456" not in json.dumps(attrs)
-        assert "ls-secret-abcdef" not in json.dumps(attrs)
-        assert '"llm_api_key": "******"' in attrs["gen_ai.completion"]
-        assert attrs["authorization"] == "******"
-        assert trace["spans"][0]["events"][0]["attributes"]["password"] == "******"
-        assert "sk-secret123456" not in trace["spans"][0]["status"]["message"]
-        raw = store._conn.execute(
-            "SELECT attributes_json, status_message FROM otel_spans "
-            "WHERE trace_id = %s AND span_id = %s",
-            (trace_id, span_id),
-        ).fetchone()
-        assert "sk-secret123456" not in raw["attributes_json"]
-        assert "sk-secret123456" not in raw["status_message"]
-    finally:
-        with store._lock, store._conn.transaction():
-            store._conn.execute("DELETE FROM otel_spans WHERE trace_id = %s", (trace_id,))
-            store._conn.execute("DELETE FROM otel_traces WHERE trace_id = %s", (trace_id,))
+                    ),
+                    "authorization": "Bearer abcdef123456",
+                },
+                "resource": {"service.name": system["code"]},
+                "events": [{"name": "event", "attributes": {"password": "event-secret"}}],
+            }
+        ]
+    )
+    detail = IngestService(db).get_natural_trace(
+        db.fetchone("SELECT id FROM ingest_natural_trace WHERE trace_id = %s", (trace_id,))["id"]
+    )
+    span = detail["spans"][0]
+    attrs = span["attributes"]
+    assert "sk-secret123456" not in json.dumps(attrs)
+    assert "ls-secret-abcdef" not in json.dumps(attrs)
+    assert '"llm_api_key": "******"' in attrs["gen_ai.completion"]
+    assert attrs["authorization"] == "******"
+    assert span["events"][0]["attributes"]["password"] == "******"
+    assert "sk-secret123456" not in (span["status_message"] or "")

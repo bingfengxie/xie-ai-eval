@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}自然数据 #{{ trace.id }}{% endblock %}
+{% block content %}
+<h1>自然数据 Trace <code>{{ trace.trace_id }}</code></h1>
+<div class="card">
+  <div>系统：<code>{{ trace.system_code }}</code>　service.name：{{ trace.service_name or '' }}　根 Span：{{ trace.root_span_name or '' }}　Span 数：{{ trace.span_count }}　耗时：{{ '%.1f'|format(trace.duration_ms or 0) }} ms　状态：{{ trace.status }}</div>
+  <div class="actions" style="margin-top:10px">
+    <a class="btn" href="/tasks?prefill_from={{ trace.id }}">转为测试 Task</a>
+    <a class="btn secondary" href="/natural">返回列表</a>
+  </div>
+</div>
+<div class="card">
+  <h2>Resource / Trace Attributes</h2>
+  <pre>{{ trace.resource|pretty }}</pre>
+  <pre>{{ trace.attributes|pretty }}</pre>
+</div>
+<div class="card">
+  <h2>Spans</h2>
+  <table>
+    <thead><tr><th>开始时间(ns)</th><th>Kind</th><th>Name</th><th>耗时(ms)</th><th>状态</th><th>Attributes / Events</th></tr></thead>
+    <tbody>
+    {% for s in trace.spans %}
+      <tr>
+        <td>{{ s.start_time_unix_nano }}</td><td><span class="badge">{{ s.kind or '' }}</span></td><td>{{ s.name }}</td>
+        <td>{{ '%.1f'|format(s.duration_ms or 0) }}</td>
+        <td>{% if s.status_code == 2 or s.status_message %}<span class="badge fail">error</span>{% else %}<span class="badge ok">ok</span>{% endif %}</td>
+        <td style="max-width:640px">
+          <details><summary class="muted">attributes</summary><pre>{{ s.attributes|pretty }}</pre></details>
+          {% if s.events %}<details><summary class="muted">events</summary><pre>{{ s.events|pretty }}</pre></details>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

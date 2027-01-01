@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Run 报告 #{{ report.id }}{% endblock %}
+{% block content %}
+<h1>Run 报告 #{{ report.id }}
+  {% if report.state == 'completed' %}<span class="badge ok">处理完成</span>
+  {% elif report.state == 'processing' %}<span class="badge run">处理中</span>
+  {% else %}<span class="badge warn">初始状态</span>{% endif %}
+</h1>
+<div class="card">
+  <div>被测系统：<code>{{ report.system_code }}</code>　Suite：{{ report.snapshot.suite.name }} v{{ report.snapshot.suite.version }}（{{ report.snapshot.suite.kind }}，pass_k={{ report.snapshot.suite.pass_k }}，N={{ report.snapshot.suite.n_minutes }}m，M={{ report.snapshot.suite.m_minutes }}m）</div>
+  <div class="muted">创建：{{ report.created_at|fmt_ts }}　更新：{{ report.updated_at|fmt_ts }}</div>
+  <div class="actions" style="margin-top:10px">
+    <button onclick="refreshRun()">手动刷新（重建轨迹并重评）</button>
+    <a class="btn secondary" href="/runs">返回列表</a>
+    <span id="refresh-msg" class="msg"></span>
+  </div>
+</div>
+
+<div class="cards">
+  <div class="stat"><div class="label">Trial 总数</div><div class="value">{{ report.overview.total_trials }}</div></div>
+  <div class="stat"><div class="label">处理完成 Trial</div><div class="value">{{ report.overview.completed_trials }}</div></div>
+  <div class="stat"><div class="label">通过 Trial</div><div class="value">{{ report.overview.passed_trials }}</div></div>
+  <div class="stat"><div class="label">Trial 通过率</div><div class="value">{{ '%.2f'|format(report.overview.pass_rate * 100) }}%</div></div>
+  <div class="stat"><div class="label">平均分</div><div class="value">{{ '%.3f'|format(report.overview.overall_score) }}</div></div>
+  <div class="stat"><div class="label">Task 通过 / 总数</div><div class="value">{{ report.overview.task_passed }} / {{ report.overview.task_count }}</div></div>
+</div>
+
+<div class="card">
+  <h2>状态分布</h2>
+  {% for state, count in report.overview.state_counts.items() %}
+    <span class="badge" style="margin-right:6px">{{ state }}: {{ count }}</span>
+  {% else %}
+    <span class="muted">无 Trial</span>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <h2>pass@k / pass^k</h2>
+  <table>
+    <thead><tr><th>k</th><th>pass@k</th><th>pass^k</th><th>参与 Task 数</th><th>Trial 不足 Task 数</th></tr></thead>
+    <tbody>
+    {% for m in report.pass_metrics %}
+      <tr><td>{{ m.k }}</td><td>{{ '%.4f'|format(m.pass_at_k) }}</td><td>{{ '%.4f'|format(m.pass_pow_k) }}</td><td>{{ m.evaluated_tasks }}</td><td>{{ m.insufficient_trials }}</td></tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">暂无</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card">
+  <h2>各 Grader 通过率与均分</h2>
+  <table>
+    <thead><tr><th>Grader</th><th>记录数</th><th>通过数</th><th>通过率</th><th>平均分</th></tr></thead>
+    <tbody>
+    {% for g in report.grader_stats %}
+      <tr><td><code>{{ g.grader }}</code></td><td>{{ g.count }}</td><td>{{ g.passed }}</td><td>{{ '%.2f'|format(g.pass_rate * 100) }}%</td><td>{{ '%.3f'|format(g.mean_score) }}</td></tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">暂无评测记录</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card">
+  <h2>Trial 列表</h2>
+  <table>
+    <thead><tr><th>Trial ID</th><th>Task</th><th>trial_index</th><th>状态</th><th>调用状态</th><th>通过</th><th>得分</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for t in report.trials %}
+      <tr>
+        <td><code>{{ t.id }}</code></td><td><code>{{ t.task_id }}</code></td><td>{{ t.trial_index }}</td>
+        <td><span class="badge">{{ t.state }}</span></td><td>{{ t.invoke_status }}</td>
+        <td>{% if t.passed %}<span class="badge ok">通过</span>{% else %}<span class="badge fail">未通过</span>{% endif %}</td>
+        <td>{{ '%.3f'|format(t.score) }}</td>
+        <td><a class="btn secondary" href="/runs/{{ report.id }}/trials/{{ t.id }}">详情</a></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="muted">暂无 Trial</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+async function refreshRun() {
+  const msg = document.getElementById('refresh-msg');
+  const res = await fetch('/api/runs/{{ report.id }}/refresh', {method: 'POST'});
+  const data = await res.json();
+  if (!res.ok) { msg.textContent = data.detail || '刷新失败'; msg.className = 'msg error'; return; }
+  msg.textContent = '已触发刷新，下一轮定时任务将重评'; msg.className = 'msg success';
+  setTimeout(() => location.reload(), 1200);
+}
+</script>
+{% endblock %}

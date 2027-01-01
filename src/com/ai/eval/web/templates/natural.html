@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}自然数据{% endblock %}
+{% block content %}
+<h1>自然数据（真实 Agent 上报的 OTel Trace）</h1>
+<div class="card">
+  <form method="get" action="/natural" class="filter-bar">
+    <label style="margin:0">按系统筛选</label>
+    <select name="system_code" onchange="this.form.submit()">
+      <option value="">全部系统</option>
+      {% for s in systems %}<option value="{{ s.code }}" {{ 'selected' if s.code == selected_system else '' }}>{{ s.code }}</option>{% endfor %}
+    </select>
+  </form>
+  <table>
+    <thead><tr><th>ID</th><th>系统</th><th>Trace ID</th><th>service.name</th><th>根 Span</th><th>Span 数</th><th>耗时(ms)</th><th>状态</th><th>时间</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for t in traces %}
+      <tr>
+        <td>{{ t.id }}</td><td><code>{{ t.system_code }}</code></td><td><code>{{ t.trace_id }}</code></td>
+        <td>{{ t.service_name or '' }}</td><td>{{ t.root_span_name or '' }}</td><td>{{ t.span_count }}</td>
+        <td>{{ '%.1f'|format(t.duration_ms or 0) }}</td>
+        <td>{% if t.status == 'ok' %}<span class="badge ok">ok</span>{% else %}<span class="badge fail">{{ t.status }}</span>{% endif %}</td>
+        <td>{{ t.created_at|fmt_ts }}</td>
+        <td><a class="btn secondary" href="/natural/{{ t.id }}">详情</a></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="10" class="muted">暂无自然数据</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

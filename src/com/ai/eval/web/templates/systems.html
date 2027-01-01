@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}被测系统管理{% endblock %}
+{% block content %}
+<h1>被测系统管理</h1>
+<div class="card">
+  <h2 id="form-title">新建被测系统</h2>
+  <form id="system-form" onsubmit="return saveSystem(event)">
+    <input type="hidden" id="system-id">
+    <div class="form-grid">
+      <div class="form-row"><label>code（创建后不可修改）</label><input id="code" required></div>
+      <div class="form-row"><label>描述</label><input id="description"></div>
+      <div class="form-row"><label>状态</label>
+        <select id="state"><option value="enabled">允许测试</option><option value="disabled">禁止测试</option></select>
+      </div>
+      <div class="form-row"><label>base_url</label><input id="base_url" placeholder="http://127.0.0.1:8088" required></div>
+      <div class="form-row"><label>tenant</label><input id="tenant" required></div>
+      <div class="form-row"><label>username</label><input id="username" required></div>
+      <div class="form-row"><label>password（支持 ${ENV}，编辑时留空不修改）</label><input id="password" type="password"></div>
+      <div class="form-row"><label>timeout_s</label><input id="timeout_s" type="number" min="1" step="1" value="300"></div>
+    </div>
+    <div class="actions">
+      <button type="submit">保存</button>
+      <button type="button" class="secondary" onclick="resetForm()">重置</button>
+    </div>
+    <div id="msg" class="msg"></div>
+  </form>
+</div>
+
+<div class="card">
+  <table>
+    <thead><tr><th>ID</th><th>code</th><th>描述</th><th>状态</th><th>base_url</th><th>tenant</th><th>username</th><th>timeout_s</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for s in systems %}
+      <tr>
+        <td>{{ s.id }}</td><td><code>{{ s.code }}</code></td><td>{{ s.description or "" }}</td>
+        <td><span class="badge {{ 'ok' if s.state == 'enabled' else 'fail' }}">{{ '允许测试' if s.state == 'enabled' else '禁止测试' }}</span></td>
+        <td>{{ s.base_url }}</td><td>{{ s.tenant }}</td><td>{{ s.username }}</td><td>{{ s.timeout_s }}</td>
+        <td class="actions">
+          <button class="secondary" onclick="editSystem({{ s.id }})">编辑</button>
+          {% if s.state == 'enabled' %}
+          <button class="danger" onclick="toggleState({{ s.id }}, 'disabled')">停用</button>
+          {% else %}
+          <button onclick="toggleState({{ s.id }}, 'enabled')">启用</button>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="9" class="muted">暂无被测系统</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function resetForm() {
+  document.getElementById('system-id').value = '';
+  document.getElementById('system-form').reset();
+  document.getElementById('code').disabled = false;
+  document.getElementById('timeout_s').value = 300;
+  document.getElementById('form-title').textContent = '新建被测系统';
+  document.getElementById('msg').textContent = '';
+}
+function showMsg(text, ok) {
+  const el = document.getElementById('msg');
+  el.textContent = text; el.className = 'msg ' + (ok ? 'success' : 'error');
+}
+async function editSystem(id) {
+  const res = await fetch('/api/target-systems/' + id);
+  if (!res.ok) { showMsg('加载失败', false); return; }
+  const s = await res.json();
+  document.getElementById('system-id').value = s.id;
+  document.getElementById('code').value = s.code; document.getElementById('code').disabled = true;
+  document.getElementById('description').value = s.description || '';
+  document.getElementById('state').value = s.state;
+  document.getElementById('base_url').value = s.base_url;
+  document.getElementById('tenant').value = s.tenant;
+  document.getElementById('username').value = s.username;
+  document.getElementById('password').value = '';
+  document.getElementById('timeout_s').value = s.timeout_s;
+  document.getElementById('form-title').textContent = '编辑被测系统 #' + s.id;
+  window.scrollTo({top: 0, behavior: 'smooth'});
+}
+async function saveSystem(event) {
+  event.preventDefault();
+  const id = document.getElementById('system-id').value;
+  const body = {
+    code: document.getElementById('code').value,
+    description: document.getElementById('description').value || null,
+    state: document.getElementById('state').value,
+    base_url: document.getElementById('base_url').value,
+    tenant: document.getElementById('tenant').value,
+    username: document.getElementById('username').value,
+    timeout_s: Number(document.getElementById('timeout_s').value || 300),
+  };
+  const password = document.getElementById('password').value;
+  if (password) body.password = password;
+  const res = await fetch(id ? '/api/target-systems/' + id : '/api/target-systems', {
+    method: id ? 'PUT' : 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) { showMsg(data.detail || '保存失败', false); return false; }
+  location.reload();
+  return false;
+}
+async function toggleState(id, state) {
+  const res = await fetch('/api/target-systems/' + id, {
+    method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({state}),
+  });
+  if (!res.ok) { alert((await res.json()).detail || '操作失败'); return; }
+  location.reload();
+}
+</script>
+{% endblock %}

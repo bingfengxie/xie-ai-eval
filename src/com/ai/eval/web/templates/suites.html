@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}Suite 管理{% endblock %}
+{% block content %}
+<h1>Suite 管理</h1>
+<div class="card">
+  <h2 id="form-title">新建 Suite</h2>
+  <form id="suite-form" onsubmit="return saveSuite(event)">
+    <input type="hidden" id="suite-id">
+    <div class="form-grid">
+      <div class="form-row"><label>被测系统</label>
+        <select id="system_code" onchange="renderTaskPicker()" required>
+          <option value="">请选择</option>
+          {% for s in systems %}<option value="{{ s.code }}">{{ s.code }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="form-row"><label>名称</label><input id="name" required></div>
+      <div class="form-row"><label>版本</label><input id="version" required></div>
+      <div class="form-row"><label>类型</label>
+        <select id="kind"><option value="capability">capability</option><option value="regression">regression</option></select>
+      </div>
+      <div class="form-row"><label>pass_k</label><input id="pass_k" type="number" min="1" value="1" required></div>
+      <div class="form-row"><label>N（分钟）</label><input id="n_minutes" type="number" min="1" placeholder="建议 3" required></div>
+      <div class="form-row"><label>M（分钟，M &gt; N）</label><input id="m_minutes" type="number" min="1" placeholder="建议 60" required></div>
+      <div class="form-row"><label>描述</label><input id="description"></div>
+    </div>
+    <div class="form-row"><label>选择 Task（仅显示所选系统的任务）</label><div id="task-picker" class="task-picker"></div></div>
+    <div class="actions">
+      <button type="submit">保存</button>
+      <button type="button" class="secondary" onclick="resetForm()">重置</button>
+    </div>
+    <div id="msg" class="msg"></div>
+  </form>
+</div>
+
+<div class="card">
+  <table>
+    <thead><tr><th>ID</th><th>系统</th><th>名称</th><th>版本</th><th>类型</th><th>pass_k</th><th>N</th><th>M</th><th>Task</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for s in suites %}
+      <tr>
+        <td>{{ s.id }}</td><td><code>{{ s.system_code }}</code></td><td>{{ s.name }}</td><td>{{ s.version }}</td>
+        <td><span class="badge">{{ s.kind }}</span></td><td>{{ s.pass_k }}</td><td>{{ s.n_minutes }}</td><td>{{ s.m_minutes }}</td>
+        <td>{{ s.task_ids|join(', ') }}</td>
+        <td class="actions">
+          <button class="secondary" onclick="editSuite({{ s.id }})">编辑</button>
+          <button class="danger" onclick="deleteSuite({{ s.id }}, {{ s.name|tojson }})">删除</button>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="10" class="muted">暂无 Suite</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const TASKS = {{ tasks|tojson }};
+function showMsg(text, ok) {
+  const el = document.getElementById('msg');
+  el.textContent = text; el.className = 'msg ' + (ok ? 'success' : 'error');
+}
+function renderTaskPicker(selected) {
+  const system = document.getElementById('system_code').value;
+  const selectedSet = new Set(selected || []);
+  const box = document.getElementById('task-picker');
+  const candidates = TASKS.filter(t => t.system_code === system);
+  if (!candidates.length) { box.innerHTML = '<span class="muted">该被测系统暂无 Task</span>'; return; }
+  box.innerHTML = candidates.map(t => {
+    const checked = selectedSet.has(t.task_id) ? 'checked' : '';
+    return `<label><input type="checkbox" value="${t.task_id}" ${checked}> ${t.task_id} <span class="muted">[${(t.task.kinds || []).join(', ')}]</span></label>`;
+  }).join('');
+}
+function resetForm() {
+  document.getElementById('suite-id').value = '';
+  document.getElementById('system_code').value = '';
+  document.getElementById('suite-form').reset();
+  document.getElementById('system_code').disabled = false;
+  document.getElementById('pass_k').value = 1;
+  document.getElementById('form-title').textContent = '新建 Suite';
+  document.getElementById('msg').textContent = '';
+  renderTaskPicker();
+}
+async function editSuite(id) {
+  const res = await fetch('/api/suites/' + id);
+  if (!res.ok) { showMsg('加载失败', false); return; }
+  const s = await res.json();
+  document.getElementById('suite-id').value = s.id;
+  document.getElementById('system_code').value = s.system_code;
+  document.getElementById('system_code').disabled = true;
+  document.getElementById('name').value = s.name;
+  document.getElementById('version').value = s.version;
+  document.getElementById('kind').value = s.kind;
+  document.getElementById('pass_k').value = s.pass_k;
+  document.getElementById('n_minutes').value = s.n_minutes;
+  document.getElementById('m_minutes').value = s.m_minutes;
+  document.getElementById('description').value = s.description || '';
+  renderTaskPicker(s.task_ids || []);
+  document.getElementById('form-title').textContent = '编辑 Suite #' + s.id;
+  window.scrollTo({top: 0, behavior: 'smooth'});
+}
+async function saveSuite(event) {
+  event.preventDefault();
+  const id = document.getElementById('suite-id').value;
+  const taskIds = Array.from(document.querySelectorAll('#task-picker input:checked')).map(el => el.value);
+  const body = {
+    system_code: document.getElementById('system_code').value,
+    name: document.getElementById('name').value,
+    version: document.getElementById('version').value,
+    kind: document.getElementById('kind').value,
+    pass_k: Number(document.getElementById('pass_k').value),
+    n_minutes: Number(document.getElementById('n_minutes').value),
+    m_minutes: Number(document.getElementById('m_minutes').value),
+    description: document.getElementById('description').value || null,
+    task_ids: taskIds,
+  };
+  const res = await fetch(id ? '/api/suites/' + id : '/api/suites', {
+    method: id ? 'PUT' : 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) { showMsg(data.detail || '保存失败', false); return false; }
+  location.reload();
+  return false;
+}
+async function deleteSuite(id, name) {
+  if (!confirm(`确认删除 Suite「${name}」？\n将级联删除 suite_config_task 中的任务关联；历史 run 的报表不受影响（run 内有快照）。`)) return;
+  const res = await fetch('/api/suites/' + id, {method: 'DELETE'});
+  const data = await res.json();
+  if (!res.ok) { alert(data.detail || '删除失败'); return; }
+  location.reload();
+}
+document.addEventListener('DOMContentLoaded', () => renderTaskPicker());
+</script>
+{% endblock %}

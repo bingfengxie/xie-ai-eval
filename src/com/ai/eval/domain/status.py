@@ -1,17 +1,24 @@
-"""Lifecycle status literals shared by runs and Trials."""
+"""Lifecycle state literals for the service architecture."""
 
 from __future__ import annotations
 
 from typing import Literal
 
-RunStatus = Literal["pending", "running", "completed", "partial", "failed"]
 SuiteKind = Literal["capability", "regression"]
-TrialStatus = Literal[
-    "success",
-    "error",
-    "timeout",
-    "skipped",
+VALID_KINDS = frozenset({"capability", "regression"})
+
+TargetSystemState = Literal["enabled", "disabled"]
+RunState = Literal["init", "processing", "completed"]
+TrialState = Literal[
+    "init",
+    "updated",
+    "completed",
+    "timeout_failed",
     "hitl_pending",
-    "hitl_cancelled",
-    "hitl_expired",
+    "hitl_timeout",
 ]
+InvokeStatus = Literal["pending", "success", "error", "timeout", "hitl_pending"]
+
+COMPLETION_TRIAL_STATES = frozenset(
+    {"completed", "timeout_failed", "hitl_pending", "hitl_timeout"}
+)

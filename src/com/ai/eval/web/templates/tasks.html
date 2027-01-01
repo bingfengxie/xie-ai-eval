@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+{% block title %}Task 管理{% endblock %}
+{% block content %}
+<h1>Task 管理（全局任务库）</h1>
+
+<div class="card">
+  <h2>上传 Task（JSON 数组文件 + 附件 / zip）</h2>
+  <form id="upload-form" onsubmit="return uploadTasks(event)">
+    <div class="form-grid">
+      <div class="form-row"><label>被测系统</label>
+        <select id="upload-system" required>
+          <option value="">请选择</option>
+          {% for s in systems %}<option value="{{ s.code }}">{{ s.code }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="form-row"><label>Task JSON 文件（可多选；也可上传 zip）</label><input id="upload-files" type="file" multiple accept=".json,.zip"></div>
+      <div class="form-row"><label>附件（rubric md / 测试脚本 / zip）</label><input id="upload-attachments" type="file" multiple accept=".md,.markdown,.txt,.py,.zip"></div>
+    </div>
+    <div class="actions"><button type="submit">上传</button></div>
+    <div id="upload-msg" class="msg"></div>
+  </form>
+</div>
+
+<div id="prefill-card" class="card hidden">
+  <h2>自然数据转 Task 参考</h2>
+  <div class="muted">来源自然 trace：<code id="prefill-trace"></code>，系统：<code id="prefill-system"></code></div>
+  <label style="margin-top:8px">参考最终输出（只读，不落库）</label>
+  <pre id="prefill-final"></pre>
+</div>
+
+<div class="card">
+  <h2 id="editor-title">新建 / 编辑 Task</h2>
+  <div class="form-row">
+    <label>系统</label>
+    <select id="editor-system" onchange="filterTasks()">
+      <option value="">全部系统</option>
+      {% for s in systems %}<option value="{{ s.code }}">{{ s.code }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="form-row">
+    <label>Task JSON（新建时会作为单任务 JSON 文件上传；编辑时保存到原 task_id，附件保持不变）</label>
+    <textarea id="task-json" rows="14"></textarea>
+  </div>
+  <div class="actions">
+    <button onclick="saveTaskJson()">保存 Task</button>
+    <button class="secondary" onclick="fillNewTemplate()">填入新建模板</button>
+    <span id="editor-hint" class="muted"></span>
+  </div>
+  <div id="editor-msg" class="msg"></div>
+</div>
+
+<div class="card">
+  <div class="filter-bar">
+    <label style="margin:0">按系统筛选</label>
+    <select id="filter-system" onchange="filterTasks()">
+      <option value="">全部系统</option>
+      {% for s in systems %}<option value="{{ s.code }}">{{ s.code }}</option>{% endfor %}
+    </select>
+    <button class="secondary" onclick="exportSelected('json')">导出选中 JSON</button>
+    <button class="secondary" onclick="exportSelected('zip')">导出选中 ZIP（含附件）</button>
+  </div>
+  <table>
+    <thead><tr><th><input type="checkbox" id="select-all" onclick="toggleAll(this)"></th><th>系统</th><th>task_id</th><th>kinds</th><th>input</th><th>graders</th><th>附件</th><th>操作</th></tr></thead>
+    <tbody id="task-rows">
+    {% for item in tasks %}
+      <tr data-system="{{ item.system_code }}" data-task-id="{{ item.task_id }}">
+        <td><input type="checkbox" class="task-check" value="{{ item.task_id }}" data-system="{{ item.system_code }}"></td>
+        <td><code>{{ item.system_code }}</code></td>
+        <td><code>{{ item.task_id }}</code></td>
+        <td>{{ (item.task.kinds or [])|join(', ') }}</td>
+        <td style="max-width:380px">{{ item.task.input[:160] }}{% if item.task.input|length > 160 %}…{% endif %}</td>
+        <td>{{ (item.task.graders['items']|map(attribute='type')|join(', ')) }}</td>
+        <td>{{ (item.files.keys()|list|join(', ')) }}</td>
+        <td class="actions">
+          <button class="secondary" onclick="editTask({{ item.system_code|tojson }}, {{ item.task_id|tojson }})">编辑</button>
+          <a class="btn secondary" href="/api/tasks/export?system_code={{ item.system_code }}&ids={{ item.task_id }}&format=json">JSON</a>
+          <a class="btn secondary" href="/api/tasks/export?system_code={{ item.system_code }}&ids={{ item.task_id }}&format=zip">ZIP</a>
+          <button class="danger" onclick="deleteTask({{ item.system_code|tojson }}, {{ item.task_id|tojson }})">删除</button>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="muted">暂无 Task</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let editing = null;
+const PREFILL_FROM = {{ prefill_from|tojson }};
+function msg(id, text, ok) {
+  const el = document.getElementById(id);
+  el.textContent = text; el.className = 'msg ' + (ok ? 'success' : 'error');
+}
+function filterTasks() {
+  const system = document.getElementById('filter-system').value;
+  document.querySelectorAll('#task-rows tr[data-system]').forEach(tr => {
+    tr.style.display = (!system || tr.dataset.system === system) ? '' : 'none';
+  });
+}
+function toggleAll(box) {
+  document.querySelectorAll('.task-check').forEach(cb => {
+    const tr = cb.closest('tr');
+    if (tr.style.display !== 'none') cb.checked = box.checked;
+  });
+}
+function fillNewTemplate(extra) {
+  editing = null;
+  document.getElementById('editor-title').textContent = '新建 Task（上传为 JSON 文件）';
+  const task = Object.assign({
+    id: '',
+    kinds: ['capability'],
+    input: '',
+    confirmation: ['确认'],
+    graders: {
+      scoring: {mode: 'hybrid', threshold: 1.0},
+      items: [
+        {type: 'tool_calls', weight: 1, required: [{tool: 'example_tool'}]}
+      ]
+    }
+  }, extra || {});
+  document.getElementById('task-json').value = JSON.stringify(task, null, 2);
+  document.getElementById('editor-hint').textContent = '新建任务请在下方选择系统后点击保存';
+  document.getElementById('editor-msg').textContent = '';
+}
+async function editTask(systemCode, taskId) {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}?system_code=${encodeURIComponent(systemCode)}`);
+  const data = await res.json();
+  if (!res.ok) { msg('editor-msg', data.detail || '加载失败', false); return; }
+  editing = {system_code: systemCode, task_id: taskId};
+  document.getElementById('editor-system').value = systemCode;
+  document.getElementById('task-json').value = JSON.stringify(data.task, null, 2);
+  document.getElementById('editor-title').textContent = `编辑 Task ${taskId}（${systemCode}）`;
+  document.getElementById('editor-hint').textContent = '附件：' + (Object.keys(data.files || {}).join(', ') || '无');
+  document.getElementById('editor-msg').textContent = '';
+  window.scrollTo({top: document.getElementById('prefill-card').offsetTop, behavior: 'smooth'});
+}
+async function saveTaskJson() {
+  let payload;
+  try { payload = JSON.parse(document.getElementById('task-json').value); }
+  catch (e) { msg('editor-msg', 'JSON 解析失败：' + e.message, false); return; }
+  if (editing) {
+    const res = await fetch(`/api/tasks/${encodeURIComponent(editing.task_id)}?system_code=${encodeURIComponent(editing.system_code)}`, {
+      method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) { msg('editor-msg', data.detail || '保存失败', false); return; }
+    location.reload();
+    return;
+  }
+  const system = document.getElementById('editor-system').value || document.getElementById('upload-system').value;
+  if (!system) { msg('editor-msg', '请选择被测系统', false); return; }
+  const fd = new FormData();
+  fd.append('system_code', system);
+  fd.append('files', new File([JSON.stringify([payload])], 'task.json', {type: 'application/json'}));
+  const res = await fetch('/api/tasks/upload', {method: 'POST', body: fd});
+  const data = await res.json();
+  if (!res.ok) { msg('editor-msg', data.detail || '保存失败', false); return; }
+  location.reload();
+}
+async function uploadTasks(event) {
+  event.preventDefault();
+  const system = document.getElementById('upload-system').value;
+  const fd = new FormData();
+  fd.append('system_code', system);
+  for (const f of document.getElementById('upload-files').files) fd.append('files', f);
+  for (const f of document.getElementById('upload-attachments').files) fd.append('attachments', f);
+  const res = await fetch('/api/tasks/upload', {method: 'POST', body: fd});
+  const data = await res.json();
+  if (!res.ok) { msg('upload-msg', data.detail || '上传失败', false); return false; }
+  msg('upload-msg', `上传成功，共 ${data.count} 个任务`, true);
+  setTimeout(() => location.reload(), 400);
+  return false;
+}
+async function deleteTask(systemCode, taskId) {
+  if (!confirm(`确认删除 Task「${taskId}」？\n将同时删除其附件，并级联删除 suite_config_task 中的关联；历史 run 快照不受影响。`)) return;
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}?system_code=${encodeURIComponent(systemCode)}`, {method: 'DELETE'});
+  const data = await res.json();
+  if (!res.ok) { alert(data.detail || '删除失败'); return; }
+  location.reload();
+}
+function exportSelected(format) {
+  const checks = Array.from(document.querySelectorAll('.task-check:checked'));
+  if (!checks.length) { alert('请先勾选任务'); return; }
+  const systems = new Set(checks.map(c => c.dataset.system));
+  if (systems.size > 1) { alert('一次只能导出同一被测系统的任务'); return; }
+  const system = Array.from(systems)[0];
+  const ids = checks.map(c => c.value).join(',');
+  location.href = `/api/tasks/export?system_code=${encodeURIComponent(system)}&ids=${encodeURIComponent(ids)}&format=${format}`;
+}
+async function loadPrefill() {
+  if (!PREFILL_FROM) return;
+  const res = await fetch('/api/natural-traces/' + PREFILL_FROM + '/task-prefill');
+  const data = await res.json();
+  if (!res.ok) { alert(data.detail || '提取失败'); return; }
+  document.getElementById('prefill-card').classList.remove('hidden');
+  document.getElementById('prefill-trace').textContent = data.trace_id;
+  document.getElementById('prefill-system').textContent = data.system_code;
+  document.getElementById('prefill-final').textContent = data.final_answer || '(无)';
+  document.getElementById('editor-system').value = data.system_code;
+  fillNewTemplate({input: data.input || ''});
+  window.scrollTo({top: document.getElementById('prefill-card').offsetTop, behavior: 'smooth'});
+}
+document.addEventListener('DOMContentLoaded', loadPrefill);
+</script>
+{% endblock %}

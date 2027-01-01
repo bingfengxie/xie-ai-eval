@@ -1,37 +1,39 @@
-[{
+[
+  {
     "id": "act-create-001",
     "kinds": [
-        "capability"
+      "capability"
     ],
     "input": "新建活动，活动名称：中秋节16，其它信息如下：\n| 活动类型 | 2（折扣） |\n| 开始时间 | 2027-01-01T12:00 |\n| 结束时间 | 2027-02-15T23:59 |\n| 活动人群 | ALL（所有用户） |\n| 预算(元) | 1000 |\n\n下属商品活动（2 条）：\n| POI | SKU | UPC | 商品优惠 |\n| 10002 | 2222 | yyyy | {\"price\":0.7}（7 折） |\n| 10001 | 1111 | xxxx | {\"price\":0.7}（7 折） |",
-    "expected": [
-        "中秋节16",
-        "10002",
-        "10001",
-        [
-            "0.7",
-            "0.70",
-            "7 折",
-            "7折"
-        ]
+    "confirmation": [
+      "确认创建"
     ],
-    "graders": [
+    "graders": {
+      "scoring": {
+        "mode": "hybrid",
+        "threshold": 1.0
+      },
+      "items": [
         {
-            "type": "tool_calls",
-            "required": [
-                {
-                    "tool": "create_big_activity_with_products"
-                }
-            ]
+          "type": "tool_calls",
+          "weight": 3,
+          "required": [
+            {
+              "tool": "create_big_activity_with_products"
+            }
+          ]
         },
         {
-            "type": "llm_rubric",
-            "rubric": "../prompts/final_answer_quality.md",
-            "assertions": [
-                "回答包含活动名称 中秋节16",
-                "回答包含商品 POI 10002 与 10001",
-                "回答说明商品折扣为 7 折（0.7）"
-            ]
+          "type": "llm_rubric",
+          "weight": 2,
+          "rubric": "prompts/final_answer_quality.md",
+          "assertions": [
+            "回答包含活动名称 中秋节16",
+            "回答包含商品 POI 10002 与 10001",
+            "回答说明商品折扣为 7 折（0.7）"
+          ]
         }
-    ]
-}]
+      ]
+    }
+  }
+]

@@ -1,5 +1,3 @@
-from com.ai.eval.config.models import GraderConfig
-from com.ai.eval.graders.rubric import LlmRubricGrader
 from com.ai.eval.llm import (
     DEFAULT_API_KEY_ENV,
     DEFAULT_ENDPOINT,
@@ -50,13 +48,3 @@ def test_missing_api_key_is_unconfigured(monkeypatch) -> None:
     cfg = LlmConfig()
     assert cfg.api_key == ""
     assert cfg.configured is False
-
-
-def test_llm_rubric_grader_uses_shared_defaults(monkeypatch) -> None:
-    monkeypatch.setenv(DEFAULT_API_KEY_ENV, "sk-from-dotenv")
-    grader = LlmRubricGrader(
-        GraderConfig(type="llm_rubric", rubric="be accurate", assertions=["ok"])
-    )
-    assert grader.endpoint == DEFAULT_ENDPOINT
-    assert grader.model_name == DEFAULT_MODEL
-    assert grader.api_key == "sk-from-dotenv"

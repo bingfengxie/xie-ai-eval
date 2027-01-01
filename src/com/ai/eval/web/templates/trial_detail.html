@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Trial #{{ trial.id }}{% endblock %}
+{% block content %}
+<h1>Trial #{{ trial.id }} <span class="badge">{{ trial.state }}</span>
+  {% if trial.passed %}<span class="badge ok">通过</span>{% else %}<span class="badge fail">未通过</span>{% endif %}
+  <span class="muted">得分 {{ '%.3f'|format(trial.score) }}</span>
+</h1>
+<div class="card">
+  <div>Run：<a href="/runs/{{ run_id }}">#{{ run_id }}</a>　Task：<code>{{ trial.task_id }}</code>　trial_index：{{ trial.trial_index }}　调用状态：<code>{{ trial.invoke_status }}</code></div>
+  <div class="muted">创建：{{ trial.created_at|fmt_ts }}　更新：{{ trial.updated_at|fmt_ts }}</div>
+  {% if trial.error %}<div class="msg error">调用错误：{{ trial.error }}</div>{% endif %}
+</div>
+
+<div class="card">
+  <h2>Task 输入</h2>
+  <pre>{{ trial.task_snapshot.input }}</pre>
+</div>
+
+<div class="card">
+  <h2>Agent 最终输出</h2>
+  <pre>{{ trial.output or '(无)' }}</pre>
+</div>
+
+{% if trial.hitl %}
+<div class="card">
+  <h2>HITL 过程</h2>
+  <pre>{{ trial.hitl|pretty }}</pre>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Grader 明细</h2>
+  {% for g in trial.graders %}
+    <div class="card" style="background:#f8fafc">
+      <h3 style="margin:0 0 6px"><code>{{ g.grader }}</code>
+        {% if g.passed %}<span class="badge ok">通过</span>{% else %}<span class="badge fail">未通过</span>{% endif %}
+        <span class="muted">score={{ '%.3f'|format(g.score) }}</span>
+      </h3>
+      <div>{{ g.reason }}</div>
+      <table style="margin-top:8px">
+        <thead><tr><th>断言</th><th>结果</th><th>原因</th></tr></thead>
+        <tbody>
+        {% for a in g.assertions %}
+          <tr>
+            <td>{{ a.name }}</td>
+            <td>{% if a.passed %}<span class="badge ok">通过</span>{% else %}<span class="badge fail">失败</span>{% endif %}</td>
+            <td>{{ a.reason }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="3" class="muted">无断言</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <details style="margin-top:8px"><summary class="muted">详情 details</summary><pre>{{ g.details|pretty }}</pre></details>
+    </div>
+  {% else %}
+    <div class="muted">暂无 Grader 记录</div>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <h2>Transcript 轨迹（{{ trial.transcript.steps|length }} steps）</h2>
+  <table>
+    <thead><tr><th>开始时间(ns)</th><th>Kind</th><th>Name</th><th>耗时(ms)</th><th>Error</th><th>Input / Output</th></tr></thead>
+    <tbody>
+    {% for s in trial.transcript.steps %}
+      <tr>
+        <td>{{ s.start_time }}</td><td><span class="badge">{{ s.kind }}</span></td><td>{{ s.name }}</td>
+        <td>{{ '%.1f'|format(s.duration_ms) }}</td><td>{{ s.error or '' }}</td>
+        <td style="max-width:600px">
+          {% if s.input is not none %}<details><summary class="muted">input</summary><pre>{{ s.input|pretty }}</pre></details>{% endif %}
+          {% if s.output is not none %}<details><summary class="muted">output</summary><pre>{{ s.output|pretty }}</pre></details>{% endif %}
+          {% if s.input is none and s.output is none %}<span class="muted">-</span>{% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">无 span 记录</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

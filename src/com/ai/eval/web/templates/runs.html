@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Run{% endblock %}
+{% block content %}
+<h1>Run 管理</h1>
+
+<div class="card">
+  <h2>发起 Suite 测试</h2>
+  <div class="filter-bar">
+    <label style="margin:0">被测系统</label>
+    <select id="run-system" onchange="filterSuites()">
+      <option value="">全部系统</option>
+      {% for s in systems %}<option value="{{ s.code }}" {{ 'selected' if s.code == selected_system else '' }}>{{ s.code }}（{{ '允许测试' if s.state == 'enabled' else '禁止测试' }}）</option>{% endfor %}
+    </select>
+    <label style="margin:0">Suite</label>
+    <select id="suite-select"></select>
+    <button onclick="createRun()">发起 Run</button>
+    <span id="run-msg" class="msg"></span>
+  </div>
+  <div class="muted">仅允许对「允许测试」状态的被测系统发起；系统停用后历史 run 不受影响。</div>
+</div>
+
+<div class="card">
+  <h2>Run 列表</h2>
+  <form method="get" action="/runs" class="filter-bar">
+    <label style="margin:0">按系统筛选</label>
+    <select name="system_code" onchange="this.form.submit()">
+      <option value="">全部系统</option>
+      {% for s in systems %}<option value="{{ s.code }}" {{ 'selected' if s.code == selected_system else '' }}>{{ s.code }}</option>{% endfor %}
+    </select>
+  </form>
+  <table>
+    <thead><tr><th>Run ID</th><th>系统</th><th>Suite</th><th>状态</th><th>Trial 数</th><th>通过</th><th>创建时间</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for r in runs %}
+      <tr>
+        <td><code>{{ r.id }}</code></td>
+        <td><code>{{ r.system_code }}</code></td>
+        <td>{{ r.snapshot.suite.name }} <span class="muted">v{{ r.snapshot.suite.version }} / {{ r.snapshot.suite.kind }}</span></td>
+        <td>
+          {% if r.state == 'completed' %}<span class="badge ok">处理完成</span>
+          {% elif r.state == 'processing' %}<span class="badge run">处理中</span>
+          {% else %}<span class="badge warn">初始状态</span>{% endif %}
+        </td>
+        <td>{{ r.trial_count }}</td>
+        <td>{{ r.passed_count }}</td>
+        <td>{{ r.created_at|fmt_ts }}</td>
+        <td><a class="btn secondary" href="/runs/{{ r.id }}">查看报告</a></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="muted">暂无 Run</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const SUITES = {{ suites|tojson }};
+function filterSuites() {
+  const system = document.getElementById('run-system').value;
+  const select = document.getElementById('suite-select');
+  const list = SUITES.filter(s => !system || s.system_code === system);
+  select.innerHTML = list.length
+    ? list.map(s => `<option value="${s.id}">#${s.id} ${s.system_code} / ${s.name} v${s.version} (${s.kind})</option>`).join('')
+    : '<option value="">无可用 Suite</option>';
+}
+async function createRun() {
+  const suiteId = document.getElementById('suite-select').value;
+  const msg = document.getElementById('run-msg');
+  if (!suiteId) { msg.textContent = '请先选择 Suite'; msg.className = 'msg error'; return; }
+  const res = await fetch('/api/runs', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({suite_id: Number(suiteId)}),
+  });
+  const data = await res.json();
+  if (!res.ok) { msg.textContent = data.detail || '发起失败'; msg.className = 'msg error'; return; }
+  msg.textContent = `已创建 Run #${data.id}`; msg.className = 'msg success';
+  location.href = '/runs/' + data.id;
+}
+document.addEventListener('DOMContentLoaded', filterSuites);
+</script>
+{% endblock %}

@@ -1,4 +1,4 @@
-"""OpenTelemetry / OpenInference-aligned Trace model and AgentRunResult."""
+"""OpenTelemetry / OpenInference-aligned Transcript model."""
 
 from __future__ import annotations
 
@@ -8,8 +8,6 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from .hitl import HitlInfo
-from .status import TrialStatus
 
 # ---------------------------------------------------------------------------
 # OpenInference span kinds (10 kinds standardised by the community)
@@ -477,26 +475,3 @@ def _jsonpath_get(obj: Any, path: str) -> Any:
         else:
             return None
     return cur
-
-
-class AgentRunResult(BaseModel):
-    """Outcome of running one Trial through the system under test."""
-
-    trial_id: str
-    output: str = ""
-    trace: Transcript = Field(default_factory=Transcript)
-    status: TrialStatus = "success"
-    error: str | None = None
-    attempts: int = 1
-    latency_ms: float = 0.0
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-    total_tokens: int = 0
-    cost_usd: float = 0.0
-    # Latest interaction (convenience) plus the full ordered HITL chain.
-    hitl: HitlInfo | None = None
-    hitl_chain: list[HitlInfo] = Field(default_factory=list)
-
-    @property
-    def succeeded(self) -> bool:
-        return self.status == "success"
