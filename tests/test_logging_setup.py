@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import logging
+from logging.handlers import TimedRotatingFileHandler
 
 from com.ai.eval.logging_setup import (
+    LOGGER_NAME,
+    MAX_BACKUP_DAYS,
     LogContextFilter,
     LogContextFormatter,
+    alarm,
+    configure_logging,
     current_run_id,
     current_trace_id,
     run_log_context,
@@ -57,3 +62,65 @@ def test_context_is_reset_after_scope() -> None:
             assert current_trace_id() == "trace-3"
         assert current_trace_id() is None
     assert current_run_id() is None
+
+
+def test_configure_logging_daily_rotation_with_14_day_retention(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("XIE_EVAL_LOG_LEVEL", raising=False)
+    monkeypatch.setenv("XIE_EVAL_LOG_BACKUP_DAYS", "99")
+    log_dir = configure_logging(log_dir=tmp_path)
+    try:
+        logger = logging.getLogger(LOGGER_NAME)
+        handlers = [
+            handler
+            for handler in logger.handlers
+            if isinstance(handler, TimedRotatingFileHandler)
+        ]
+        assert len(handlers) == 1
+        handler = handlers[0]
+        assert handler.when == "MIDNIGHT"
+        assert handler.interval == 86400
+        assert handler.backupCount == MAX_BACKUP_DAYS == 14
+
+        with run_log_context("run-9"):
+            logging.getLogger("com.ai.eval.test").info("operation recorded")
+        for h in handlers:
+            h.flush()
+        content = (log_dir / "xie-eval.log").read_text(encoding="utf-8")
+        assert "INFO [com.ai.eval.test]【run_id=run-9】 operation recorded" in content
+
+        # Calling configure_logging again replaces the handler instead of duplicating it.
+        configure_logging(log_dir=tmp_path)
+        assert (
+            len(
+                [
+                    handler
+                    for handler in logger.handlers
+                    if isinstance(handler, TimedRotatingFileHandler)
+                ]
+            )
+            == 1
+        )
+    finally:
+        for handler in list(logging.getLogger(LOGGER_NAME).handlers):
+            logging.getLogger(LOGGER_NAME).removeHandler(handler)
+            handler.close()
+
+
+def test_alarm_logs_error_level(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XIE_EVAL_LOG_BACKUP_DAYS", "0")
+    log_dir = configure_logging(level="ERROR", log_dir=tmp_path)
+    try:
+        logger = logging.getLogger(LOGGER_NAME)
+        handler = next(
+            h for h in logger.handlers if isinstance(h, TimedRotatingFileHandler)
+        )
+        assert handler.backupCount == 1
+        alarm("scheduler exploded")
+        handler.flush()
+        content = (log_dir / "xie-eval.log").read_text(encoding="utf-8")
+        assert "ERROR [com.ai.eval]" in content
+        assert "ALARM scheduler exploded" in content
+    finally:
+        for handler in list(logging.getLogger(LOGGER_NAME).handlers):
+            logging.getLogger(LOGGER_NAME).removeHandler(handler)
+            handler.close()

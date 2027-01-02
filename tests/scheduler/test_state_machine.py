@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from com.ai.eval.core.db import Database, now_ms
+from com.ai.eval.core.settings import Settings
 from com.ai.eval.ingest.service import IngestService
 from com.ai.eval.invoke.service import InvokeService
-from com.ai.eval.core.settings import Settings
 from com.ai.eval.run.service import refresh_run
 from com.ai.eval.scheduler.loops import run_task1, run_task2, run_task3, run_task4
 from tests.helpers import (
@@ -11,7 +11,6 @@ from tests.helpers import (
     create_suite,
     create_task,
     make_system,
-    otlp_json_payload,
 )
 
 

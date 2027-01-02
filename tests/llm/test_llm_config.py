@@ -1,7 +1,5 @@
 from com.ai.eval.llm import (
     DEFAULT_API_KEY_ENV,
-    DEFAULT_ENDPOINT,
-    DEFAULT_MODEL,
     LlmConfig,
 )
 

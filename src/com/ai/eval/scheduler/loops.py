@@ -6,9 +6,11 @@ import logging
 import threading
 from typing import Any
 
-from ..core.db import COMPLETION_TRIAL_STATES, Database, jsonb, now_ms
+from ..core.db import Database, jsonb, now_ms
 from ..core.settings import Settings
+from ..domain.status import COMPLETION_TRIAL_STATES
 from ..evaluation.runner import build_trial_transcript, evaluate_trial
+from ..logging_setup import alarm, run_log_context
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +107,13 @@ def _process_trial(
                 """,
                 (trial_id,),
             )
+        logger.warning(
+            "trial timeout_failed: no invoke result before evaluation trial_id=%s "
+            "task_id=%s run_id=%s",
+            trial_id,
+            row["task_id"],
+            run["id"],
+        )
         return
     if invoke_status == "hitl_pending":
         with db.transaction() as conn:
@@ -115,6 +124,12 @@ def _process_trial(
                 """,
                 (trial_id,),
             )
+        logger.info(
+            "trial hitl_pending: awaiting external confirmation trial_id=%s task_id=%s run_id=%s",
+            trial_id,
+            row["task_id"],
+            run["id"],
+        )
         return
 
     task_snapshot = row["task_snapshot"] or {}
@@ -181,37 +196,58 @@ def _process_trial(
             """,
             (bool(evaluation["passed"]), float(evaluation["score"]), trial_id),
         )
+    logger.info(
+        "trial evaluated trial_id=%s run_id=%s task_id=%s trial_index=%s "
+        "passed=%s score=%.4f graders=%d",
+        trial_id,
+        run["id"],
+        row["task_id"],
+        row["trial_index"],
+        bool(evaluation["passed"]),
+        float(evaluation["score"]),
+        len(results),
+    )
 
 
 def run_task3(db: Database, *, timeout_s: float = 60.0) -> list[int]:
     runs = db.fetchall("SELECT * FROM run_record WHERE state = 'processing' ORDER BY id")
     processed_runs: list[int] = []
     for run in runs:
-        trials = db.fetchall(
-            "SELECT id FROM run_trials WHERE run_id = %s AND state IN ('init', 'updated') "
-            "ORDER BY id",
-            (run["id"],),
-        )
-        for trial in trials:
-            try:
-                _process_trial(db, run, int(trial["id"]), timeout_s)
-            except Exception:  # noqa: BLE001 - one bad trial must not stop the sweep
-                logger.exception(
-                    "task3 failed processing trial %s in run %s", trial["id"], run["id"]
-                )
-        remaining = db.fetchone(
-            """
-            SELECT COUNT(*) AS n FROM run_trials
-            WHERE run_id = %s AND NOT (state = ANY(%s))
-            """,
-            (run["id"], list(COMPLETION_TRIAL_STATES)),
-        )
-        if remaining and int(remaining["n"]) == 0:
-            db.execute(
-                "UPDATE run_record SET state = 'completed' WHERE id = %s AND state = 'processing'",
+        with run_log_context(str(run["id"])):
+            trials = db.fetchall(
+                "SELECT id FROM run_trials WHERE run_id = %s AND state IN ('init', 'updated') "
+                "ORDER BY id",
                 (run["id"],),
             )
-        processed_runs.append(int(run["id"]))
+            for trial in trials:
+                try:
+                    _process_trial(db, run, int(trial["id"]), timeout_s)
+                except Exception:  # noqa: BLE001 - one bad trial must not stop the sweep
+                    alarm(
+                        "task3 failed processing trial %s in run %s",
+                        trial["id"],
+                        run["id"],
+                        logger=logger,
+                        exc_info=True,
+                    )
+            remaining = db.fetchone(
+                """
+                SELECT COUNT(*) AS n FROM run_trials
+                WHERE run_id = %s AND NOT (state = ANY(%s))
+                """,
+                (run["id"], list(COMPLETION_TRIAL_STATES)),
+            )
+            if remaining and int(remaining["n"]) == 0:
+                db.execute(
+                    "UPDATE run_record SET state = 'completed' WHERE id = %s AND state = 'processing'",
+                    (run["id"],),
+                )
+                logger.info(
+                    "run completed run_id=%s system_code=%s",
+                    run["id"],
+                    run["system_code"],
+                )
+            processed_runs.append(int(run["id"]))
     return processed_runs
 
 
@@ -261,7 +297,12 @@ class Scheduler:
             try:
                 fn()
             except Exception:  # noqa: BLE001 - keep loops alive across DB hiccups
-                logger.exception("scheduled task %s failed", name)
+                alarm(
+                    "scheduled task %s failed",
+                    name,
+                    logger=logger,
+                    exc_info=True,
+                )
             self._stop.wait(interval)
 
     def _task1(self) -> None:

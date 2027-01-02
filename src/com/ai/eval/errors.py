@@ -23,9 +23,5 @@ class NotFoundError(EvalError):
     """Requested resource does not exist (HTTP 404)."""
 
 
-class GraderError(EvalError):
-    """A Grader could not produce a score."""
-
-
 class StoreError(EvalError):
     """Persistence layer failure."""

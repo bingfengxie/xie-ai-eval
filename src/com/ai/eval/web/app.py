@@ -22,12 +22,13 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from ..core.db import Database
+from ..core.db import Database, safe_dsn
 from ..core.settings import Settings
 from ..core.task_models import validate_filename
 from ..errors import EvalError, NotFoundError, ServiceError, TasksError
 from ..ingest.service import IngestService
 from ..invoke.service import InvokeService
+from ..logging_setup import alarm, configure_logging
 from ..otlp.decoder import OtlpDecodeError, encode_otlp_response
 from ..run import service as run_service
 from ..scheduler.loops import Scheduler
@@ -58,23 +59,40 @@ def _fmt_ts(value: Any) -> str:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
+    log_dir = configure_logging()
     db = Database(settings.database_url)
     app_state: dict[str, Any] = {}
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
-        db.ensure_schema()
+        logger.info(
+            "service starting host=%s port=%s database=%s log_dir=%s "
+            "scheduler_enabled=%s invoke_workers=%d",
+            settings.host,
+            settings.port,
+            safe_dsn(settings.database_url),
+            log_dir,
+            settings.scheduler_enabled,
+            settings.invoke_workers,
+        )
+        try:
+            db.ensure_schema()
+        except Exception:
+            alarm("database schema initialization failed", logger=logger, exc_info=True)
+            raise
         invoke_service = InvokeService(db, settings)
         scheduler = Scheduler(db, settings)
         app_state["invoke"] = invoke_service
         app_state["scheduler"] = scheduler
         if settings.scheduler_enabled:
             scheduler.start()
+            logger.info("scheduler started")
         try:
             yield
         finally:
             scheduler.stop()
             invoke_service.shutdown(wait=False)
+            logger.info("service stopped")
 
     app = FastAPI(title="xie-ai-eval", lifespan=lifespan)
     app.state.settings = settings
@@ -92,9 +110,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ------------------------------------------------------------------
 
     @app.exception_handler(EvalError)
-    async def _eval_error_handler(_request: Request, exc: EvalError):
+    async def _eval_error_handler(request: Request, exc: EvalError):
         status = 404 if isinstance(exc, NotFoundError) else 400
+        logger.warning(
+            "request rejected status=%d method=%s path=%s error=%s detail=%s",
+            status,
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+            exc,
+        )
         return JSONResponse(status_code=status, content={"detail": str(exc)})
+
+    @app.exception_handler(Exception)
+    async def _unhandled_error_handler(request: Request, exc: Exception):
+        alarm(
+            "unhandled error method=%s path=%s error=%s: %s",
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+            exc,
+            logger=logger,
+            exc_info=True,
+        )
+        return JSONResponse(status_code=500, content={"detail": "internal server error"})
 
     # ------------------------------------------------------------------
     # Helpers
@@ -349,17 +388,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def _otlp(request: Request) -> Response:
         body = await request.body()
         if len(body) > settings.max_body_bytes:
+            logger.warning(
+                "otlp body too large size=%d limit=%d path=%s",
+                len(body),
+                settings.max_body_bytes,
+                request.url.path,
+            )
             return JSONResponse(status_code=413, content={"error": "body too large"})
         content_type = request.headers.get("content-type")
         content_encoding = request.headers.get("content-encoding")
         try:
             spans = app.state.ingest.decode_body(body, content_type, content_encoding)
         except OtlpDecodeError as exc:
+            logger.warning(
+                "otlp decode failed path=%s content_type=%s error=%s",
+                request.url.path,
+                content_type,
+                exc,
+            )
             return JSONResponse(status_code=400, content={"error": str(exc)})
         try:
             summary = app.state.ingest.ingest_spans(spans)
         except Exception as exc:  # noqa: BLE001
-            logger.exception("OTLP ingest persistence failed")
+            alarm(
+                "otlp ingest persistence failed error=%s",
+                exc,
+                logger=logger,
+                exc_info=True,
+            )
             return JSONResponse(status_code=500, content={"error": str(exc)})
         logger.info(
             "otlp ingested spans=%d suite=%d natural=%d discarded=%d",

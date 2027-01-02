@@ -63,3 +63,7 @@ _Avoid_: Success rate
 **pass^k**:
 The probability that all k Trials of a Task succeed, averaged across Tasks.
 _Avoid_: Reliability score
+
+**OpenInference**:
+OpenTelemetry semantic conventions for AI applications; defines span kinds (`LLM`, `TOOL`, `RETRIEVER`, `AGENT`, `CHAIN`, `EMBEDDING`, `RERANKER`, `GUARDRAIL`, `EVALUATOR`, `PROMPT`). Transcript and TranscriptStep align with these span kinds.
+_Avoid_: custom span schema

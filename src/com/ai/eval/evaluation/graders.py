@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import os
+import logging
 import re
 import subprocess
 import sys
@@ -17,11 +17,13 @@ import httpx
 import psycopg
 from psycopg.rows import dict_row
 
-from ..core.matching import apply_check, decode_json_string, infer_match
+from ..core.matching import apply_check, infer_match
 from ..core.templates import expand_env, render_value, task_template_values
 from ..domain.trace import Transcript
 from ..llm import LlmConfig
 from .transcript import context_step
+
+logger = logging.getLogger(__name__)
 
 JUDGE_SYSTEM_PROMPT = """You are a strict, impartial evaluation judge.
 Judge each criterion against the rubric, the task input and the candidate answer.
@@ -300,6 +302,14 @@ def grade_llm_rubric(config: dict[str, Any], context: GraderContext) -> dict[str
             data = response.json()
         raw_text = _extract_judge_content(data)
     except Exception as exc:  # noqa: BLE001 - judge failure is a metric failure
+        logger.warning(
+            "llm_rubric judge call failed trial_id=%s model=%s endpoint=%s error=%s: %s",
+            context.trial.get("trial_id"),
+            llm.model,
+            llm.endpoint,
+            type(exc).__name__,
+            exc,
+        )
         return fail_all(
             f"judge model failed: {type(exc).__name__}: {exc}",
             details={"error": str(exc), "endpoint": llm.endpoint},
@@ -308,6 +318,12 @@ def grade_llm_rubric(config: dict[str, Any], context: GraderContext) -> dict[str
     try:
         parsed = extract_json(raw_text)
     except ValueError as exc:
+        logger.warning(
+            "llm_rubric judge returned invalid JSON trial_id=%s model=%s error=%s",
+            context.trial.get("trial_id"),
+            llm.model,
+            exc,
+        )
         return fail_all(
             f"judge returned invalid JSON: {exc}",
             details={"raw": raw_text[:2000], "endpoint": llm.endpoint},
@@ -682,6 +698,13 @@ def run_grader(config: dict[str, Any], context: GraderContext) -> dict[str, Any]
     try:
         result = handler(config, context)
     except Exception as exc:  # noqa: BLE001 - grader failures fail the assertion set
+        logger.warning(
+            "grader crashed grader=%s trial_id=%s error=%s: %s",
+            grader_type,
+            context.trial.get("trial_id"),
+            type(exc).__name__,
+            exc,
+        )
         result = _result(
             str(grader_type),
             score=0.0,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from math import comb
 from typing import Any
@@ -11,7 +12,10 @@ from ..core.task_models import task_to_snapshot
 from ..errors import NotFoundError, ServiceError
 from ..evaluation.runner import build_trial_transcript
 from ..evaluation.transcript import step_to_dict
+from ..logging_setup import run_log_context
 from ..suite.service import _files_for_tasks
+
+logger = logging.getLogger(__name__)
 
 
 def _suite_snapshot_fields(suite: dict[str, Any]) -> dict[str, Any]:
@@ -115,6 +119,19 @@ def create_run(db: Database, suite_id: int) -> dict[str, Any]:
             "SELECT * FROM run_trials WHERE run_id = %s ORDER BY id", (run_id,)
         ).fetchall()
     assert run is not None
+    with run_log_context(str(run_id)):
+        logger.info(
+            "run created run_id=%s suite_id=%s suite_name=%s version=%s system_code=%s "
+            "tasks=%d trials=%d pass_k=%s",
+            run_id,
+            suite_id,
+            suite["name"],
+            suite["version"],
+            suite["system_code"],
+            len(task_snapshots),
+            len(trials),
+            suite["pass_k"],
+        )
     return {"run": run, "trials": trials, "system": system}
 
 
@@ -196,6 +213,8 @@ def refresh_run(db: Database, run_id: int) -> dict[str, Any]:
             "SELECT * FROM run_record WHERE id = %s", (run_id,)
         ).fetchone()
     assert run is not None
+    with run_log_context(str(run_id)):
+        logger.info("run refresh requested run_id=%s", run_id)
     return run
 
 

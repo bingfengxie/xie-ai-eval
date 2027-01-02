@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import uuid
 
 from com.ai.eval.redaction import REDACTED, redact_otel_span, redact_text, redact_value
 

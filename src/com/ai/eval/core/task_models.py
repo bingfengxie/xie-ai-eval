@@ -206,7 +206,7 @@ def parse_scoring(raw: Any) -> dict[str, Any]:
         raise ConfigError(f"graders.scoring has unknown field(s): {', '.join(sorted(unknown))}")
     mode = raw.get("mode", "hybrid")
     if mode not in _SCORING_MODES:
-        raise ConfigError(f"graders.scoring.mode must be one of: binary, weighted, hybrid")
+        raise ConfigError("graders.scoring.mode must be one of: binary, weighted, hybrid")
     threshold = raw.get("threshold")
     if mode == "binary":
         # threshold is ignored in binary mode even if configured

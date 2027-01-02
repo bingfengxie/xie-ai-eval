@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import gzip
-import json
 import logging
 from typing import Any
 
@@ -15,6 +14,7 @@ from ..evaluation.transcript import (
     build_transcript,
     extract_first_user_input,
 )
+from ..logging_setup import trace_log_context
 from ..otlp.decoder import OtlpDecodeError, decode_otlp
 from ..redaction import redact_otel_span
 
@@ -72,28 +72,37 @@ class IngestService:
             "span_count": len(spans),
         }
         for trace_id, trace_spans in by_trace.items():
-            route = self._route_trace(trace_spans)
-            if route is None:
-                logger.warning("otlp trace discarded: trace_id=%s (no route)", trace_id)
-                summary["discarded"].append(trace_id)
-                continue
-            kind, system_code, trial_id = route
-            if kind == "suite":
-                self._store_trace(
-                    trace_spans,
-                    trace_tables=_SUITE_TABLES,
-                    system_code=system_code,
-                    trial_id=trial_id,
+            with trace_log_context(trace_id):
+                route = self._route_trace(trace_spans)
+                if route is None:
+                    logger.warning("otlp trace discarded: trace_id=%s (no route)", trace_id)
+                    summary["discarded"].append(trace_id)
+                    continue
+                kind, system_code, trial_id = route
+                if kind == "suite":
+                    self._store_trace(
+                        trace_spans,
+                        trace_tables=_SUITE_TABLES,
+                        system_code=system_code,
+                        trial_id=trial_id,
+                    )
+                    summary["suite"].append(trace_id)
+                else:
+                    self._store_trace(
+                        trace_spans,
+                        trace_tables=_NATURAL_TABLES,
+                        system_code=system_code,
+                        trial_id=None,
+                    )
+                    summary["natural"].append(trace_id)
+                logger.info(
+                    "otlp trace stored route=%s trace_id=%s system_code=%s trial_id=%s spans=%d",
+                    kind,
+                    trace_id,
+                    system_code,
+                    trial_id,
+                    len(trace_spans),
                 )
-                summary["suite"].append(trace_id)
-            else:
-                self._store_trace(
-                    trace_spans,
-                    trace_tables=_NATURAL_TABLES,
-                    system_code=system_code,
-                    trial_id=None,
-                )
-                summary["natural"].append(trace_id)
         return summary
 
     def _route_trace(

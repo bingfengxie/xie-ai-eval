@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
@@ -13,6 +14,8 @@ from ..core.task_models import task_to_snapshot, validate_filename, validate_tas
 from ..domain.status import VALID_KINDS
 from ..errors import NotFoundError, ServiceError, TasksError
 from ..redaction import REDACTED
+
+logger = logging.getLogger(__name__)
 
 _CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _PASSWORD_MASK = REDACTED
@@ -104,6 +107,14 @@ def create_target_system(db: Database, data: dict[str, Any]) -> dict[str, Any]:
     except psycopg.errors.UniqueViolation as exc:
         raise ServiceError(f"target system code {code!r} already exists") from exc
     assert row is not None
+    logger.info(
+        "target system created system_id=%s code=%s state=%s base_url=%s timeout_s=%s",
+        row["id"],
+        code,
+        state,
+        base_url,
+        float(timeout_s),
+    )
     return _mask_system(row)
 
 
@@ -149,6 +160,16 @@ def update_target_system(
         f"UPDATE target_system SET {assignments} WHERE id = %s RETURNING *", params
     )
     assert row is not None
+    changed_fields = sorted(
+        "password" if key == "password" else key for key in updates
+    )
+    logger.info(
+        "target system updated system_id=%s code=%s fields=%s state=%s",
+        system_id,
+        current["code"],
+        ",".join(changed_fields),
+        row["state"],
+    )
     return _mask_system(row)
 
 
@@ -323,6 +344,13 @@ def upload_tasks(
                     )
     except psycopg.errors.UniqueViolation as exc:
         raise TasksError("task id(s) already exist") from exc
+    logger.info(
+        "tasks uploaded system_code=%s count=%d task_ids=%s attachments=%d",
+        system_code,
+        len(tasks),
+        ",".join(task["id"] for task in tasks),
+        len(cleaned_attachments),
+    )
     return [get_task(db, system_code, task["id"]) for task in tasks]
 
 
@@ -383,6 +411,14 @@ def update_task(
                     """,
                     (system_code, task_id, filename, content, ts, ts),
                 )
+    logger.info(
+        "task updated system_code=%s task_id=%s files_updated=%s kinds=%s graders=%d",
+        system_code,
+        task_id,
+        files is not None,
+        ",".join(task["kinds"]),
+        len((task.get("graders") or {}).get("items") or []),
+    )
     return get_task(db, system_code, task_id)
 
 
@@ -397,6 +433,7 @@ def delete_task(db: Database, system_code: str, task_id: str) -> None:
         "DELETE FROM suite_tasks WHERE system_code = %s AND task_id = %s",
         (system_code, task_id),
     )
+    logger.info("task deleted system_code=%s task_id=%s", system_code, task_id)
 
 
 def export_tasks(
@@ -414,6 +451,12 @@ def export_tasks(
         tasks.append(task)
         for filename, content in row["files"].items():
             attachments[filename] = content
+    logger.info(
+        "tasks exported system_code=%s count=%d attachments=%d",
+        system_code,
+        len(tasks),
+        len(attachments),
+    )
     return tasks, attachments
 
 
@@ -550,6 +593,19 @@ def create_suite(db: Database, data: dict[str, Any]) -> dict[str, Any]:
             f"suite (system_code={fields['system_code']!r}, name={fields['name']!r}, "
             f"version={fields['version']!r}) already exists"
         ) from exc
+    logger.info(
+        "suite created suite_id=%s system_code=%s name=%s version=%s kind=%s "
+        "pass_k=%s n_minutes=%s m_minutes=%s task_count=%d",
+        suite_id,
+        fields["system_code"],
+        fields["name"],
+        fields["version"],
+        fields["kind"],
+        fields["pass_k"],
+        fields["n_minutes"],
+        fields["m_minutes"],
+        len(links),
+    )
     return get_suite(db, suite_id)
 
 
@@ -605,6 +661,17 @@ def update_suite(db: Database, suite_id: int, data: dict[str, Any]) -> dict[str,
             f"suite (system_code={fields['system_code']!r}, name={fields['name']!r}, "
             f"version={fields['version']!r}) already exists"
         ) from exc
+    logger.info(
+        "suite updated suite_id=%s system_code=%s name=%s version=%s kind=%s "
+        "pass_k=%s task_count=%d",
+        suite_id,
+        fields["system_code"],
+        fields["name"],
+        fields["version"],
+        fields["kind"],
+        fields["pass_k"],
+        len(links),
+    )
     return get_suite(db, suite_id)
 
 
@@ -616,4 +683,13 @@ def delete_suite(db: Database, suite_id: int) -> dict[str, Any]:
         "SELECT COUNT(*) AS n FROM run_record WHERE suite_id = %s", (suite_id,)
     )
     db.execute("DELETE FROM suite_config WHERE id = %s", (suite_id,))
-    return {"deleted": True, "suite_id": suite_id, "affected_runs": int(run_count["n"]) if run_count else 0}
+    affected_runs = int(run_count["n"]) if run_count else 0
+    logger.info(
+        "suite deleted suite_id=%s system_code=%s name=%s version=%s affected_runs=%d",
+        suite_id,
+        suite["system_code"],
+        suite["name"],
+        suite["version"],
+        affected_runs,
+    )
+    return {"deleted": True, "suite_id": suite_id, "affected_runs": affected_runs}

@@ -4,7 +4,16 @@ xie-ai-eval 是一个面向 AI Agent 的**服务化评测平台**：以单个 Fa
 
 核心流程：**构建被测系统 / Task / Suite → 发起 Suite 测试 → 接收 OTel 数据 → 定时评测 → Web 报告展示**。
 
-> 完整设计方案见 [docs/服务化架构设计文档.md](docs/服务化架构设计文档.md)，实现说明见 [docs/技术方案设计文档.md](docs/技术方案设计文档.md)。
+> 完整架构与实现说明（数据表、核心流程、状态机、评测规则、日志规范）见 [docs/架构设计文档.md](docs/架构设计文档.md)，领域术语见 [GLOSSARY.md](GLOSSARY.md)。
+
+## 项目定位与接入标准
+
+这两点是平台的起点与长期约束：
+
+- **平台定位**：去掉内置 Agent，聚焦 **7 种主流框架 Agent 的自动化评测**。目标框架：**LangChain、LangGraph、Coze、Dify、DeerFlow 2、Pi (OpenClaw)、DeepSeek Harness**。
+- **遵循标准**：全平台遵循标准 **OTel（OpenTelemetry）**，通过 OTLP/HTTP（`/v1/traces`、`/otel/v1/traces`）接收 trace；语义模型采用 AI Agent 领域的 OTel 语义约定 **OpenInference**（span kind：`LLM` / `TOOL` / `RETRIEVER` / `AGENT` / `CHAIN` / `EMBEDDING` / `RERANKER` / `GUARDRAIL` / `EVALUATOR` / `PROMPT`），`Transcript` / `TranscriptStep` 与之对齐。
+
+接入策略：不为每个框架编写专用适配器，只保留两种接入方式——OTLP 直连（Agent 原生/插件上报 OTel trace）与 HTTP API 调用（配合 OTLP 上报 trace）。当前已落地的被测系统接入示例为 act-agent（HTTP 调用 + OTLP 上报）。
 
 ## 特性
 
@@ -18,6 +27,7 @@ xie-ai-eval 是一个面向 AI Agent 的**服务化评测平台**：以单个 Fa
 - **状态机 + 4 个定时任务**：`init / processing / completed` 与 `init / updated / completed / timeout_failed / hitl_pending / hitl_timeout`，支持迟到调用结果回写、HITL 挂起与超时、手动刷新重评。
 - **实时报告**：Web 页面展示 pass@k / pass^k、各 Grader 通过率与均分、Trial 列表与详情（输出、Grader 断言、Transcript）。
 - **自然数据转 Task**：自然 trace 详情可提取首个用户输入与参考最终输出（只读），人工补全后保存到任务库。
+- **日志与告警**：`logs/xie-eval.log` 按天滚动、最多保留 14 天；核心业务操作记 `INFO`，拒绝与外部失败记 `WARNING`，系统告警（`ALARM`）与未捕获异常记 `ERROR`。
 
 ## 快速开始
 
@@ -55,7 +65,7 @@ uv run uvicorn com.ai.eval.web.app:app --host 127.0.0.1 --port 8000
 | `XIE_EVAL_TASK4_INTERVAL_S` | `300` | 定时任务 4 周期 |
 | `XIE_EVAL_SCHEDULER_ENABLED` | `1` | 置 `0` 关闭定时任务（测试/调试） |
 | `XIE_EVAL_LLM_API_KEY` | - | `llm_rubric` 默认 judge API Key（可放 `.env`） |
-| `XIE_EVAL_LOG_LEVEL` / `XIE_EVAL_LOG_DIR` / `XIE_EVAL_LOG_BACKUP_DAYS` | `INFO` / `logs` / `14` | 日志配置 |
+| `XIE_EVAL_LOG_LEVEL` / `XIE_EVAL_LOG_DIR` / `XIE_EVAL_LOG_BACKUP_DAYS` | `INFO` / `logs` / `14` | 日志级别 / 目录 / 按天滚动保留天数（最多 14 天） |
 
 `.env` 文件会在包导入时自动加载（已有进程环境变量优先）。
 

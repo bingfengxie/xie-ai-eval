@@ -1,4 +1,4 @@
-.PHONY: install test demo lint clean
+.PHONY: install test lint run clean
 
 install:
 	uv sync --extra dev
@@ -6,9 +6,13 @@ install:
 test:
 	uv run python -m pytest
 
-demo:
-	uv run xie-eval run -c scenarios/act_agent/suites/act_agent_otel.yaml --output-dir demo-output
+lint:
+	uv run ruff check src tests
+
+run:
+	uv run uvicorn com.ai.eval.web.app:app --host 127.0.0.1 --port 8000
 
 clean:
-	rm -rf .pytest_cache demo-output runs comparisons logs
+	rm -rf .pytest_cache .ruff_cache demo-output runs comparisons logs
 	find . -type d -name __pycache__ -prune -exec rm -rf {} +
+	find . -name .DS_Store -delete

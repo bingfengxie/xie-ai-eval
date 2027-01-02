@@ -101,7 +101,7 @@ def test_otlp_routes_suite_and_natural_and_upsurts(db, client: TestClient):
 
 
 def test_otlp_discards_unmatched_and_unknown_trial(db, client: TestClient):
-    system = make_system(db, "act-agent")
+    make_system(db, "act-agent")
     # Unknown service.name
     payload = otlp_json_payload(
         [

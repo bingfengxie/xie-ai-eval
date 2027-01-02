@@ -5,7 +5,6 @@ import json
 import time
 import zipfile
 
-from com.ai.eval.run import service as run_service
 from com.ai.eval.scheduler.loops import run_task1, run_task3
 from tests.helpers import otlp_json_payload
 
@@ -155,7 +154,7 @@ def test_task_upload_validation_edit_export_delete(client, db):
     assert got.status_code == 200
     task = got.json()["task"]
     task["input"] = "edited input"
-    edited = client.put(f"/api/tasks/act-001", params={"system_code": code}, json=task)
+    edited = client.put("/api/tasks/act-001", params={"system_code": code}, json=task)
     assert edited.status_code == 200, edited.text
     assert edited.json()["task"]["input"] == "edited input"
     assert edited.json()["files"]["prompts/quality.md"] == "rubric content"

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 import httpx
 
 from ..core.templates import expand_env, render_text, task_template_values
+
+logger = logging.getLogger(__name__)
 
 
 def _iter_sse(lines: Any):
@@ -57,7 +60,7 @@ def _turn(
             try:
                 text = response.read().decode("utf-8", errors="replace")[:500]
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("failed to read act-agent error body url=%s", url, exc_info=True)
             raise RuntimeError(
                 f"HTTP {response.status_code} from {url}: {text or response.reason_phrase}"
             )
@@ -276,5 +279,10 @@ def call_act_agent(
                     f"{base_url}/v1/sessions/{session_id}", headers=plain_headers
                 )
             except Exception:  # noqa: BLE001 - best effort cleanup
-                pass
+                logger.warning(
+                    "act-agent session cleanup failed trial_id=%s session_id=%s",
+                    trial_header,
+                    session_id,
+                    exc_info=True,
+                )
         client.close()

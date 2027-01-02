@@ -21,13 +21,6 @@ from .settings import DEFAULT_DATABASE_URL
 
 logger = logging.getLogger(__name__)
 
-COMPLETION_TRIAL_STATES = (
-    "completed",
-    "timeout_failed",
-    "hitl_pending",
-    "hitl_timeout",
-)
-
 
 def now_ms() -> int:
     return int(time.time() * 1000)
