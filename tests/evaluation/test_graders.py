@@ -128,6 +128,47 @@ def test_llm_rubric_grader_scores_fraction(monkeypatch):
     assert "Task input" in captured["payload"]["messages"][1]["content"]
 
 
+def test_llm_rubric_grader_rubric_is_optional(monkeypatch):
+    captured = {}
+
+    class FakeClient:
+        def __init__(self, timeout=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            captured["payload"] = json
+            judge_output = {
+                "assertions": [{"criterion": "c1", "passed": True, "reason": "ok"}]
+            }
+            return _Resp(
+                {
+                    "choices": [{"message": {"content": _json.dumps(judge_output)}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                }
+            )
+
+    monkeypatch.setenv("MY_TEST_LLM_KEY", "test-key")
+    monkeypatch.setattr(graders.httpx, "Client", FakeClient)
+    config = {
+        "type": "llm_rubric",
+        "assertions": ["c1"],
+        "api_key": "${MY_TEST_LLM_KEY}",
+        "model": "m1",
+        "endpoint": "http://llm.local/v1",
+    }
+    result = run_grader(config, context(output="answer"))
+    assert result["score"] == 1.0 and result["passed"] is True
+    prompt = captured["payload"]["messages"][1]["content"]
+    assert "Criteria:" in prompt
+    assert "Rubric:" not in prompt
+
+
 def test_llm_rubric_empty_output_and_judge_failure(monkeypatch):
     config = {"type": "llm_rubric", "rubric": "r", "assertions": ["c1"]}
     empty = run_grader(config, context(output=""))

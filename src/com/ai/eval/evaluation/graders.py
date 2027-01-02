@@ -268,7 +268,10 @@ def grade_llm_rubric(config: dict[str, Any], context: GraderContext) -> dict[str
         f"Task input:\n{context.task.get('input', '')}",
         f"Candidate answer:\n{candidate}",
         f"Execution trace:\n{_trace_summary(context.transcript)}",
-        f"Rubric:\n{rubric}",
+    ]
+    if rubric:
+        parts.append(f"Rubric:\n{rubric}")
+    parts += [
         "Criteria:\n"
         + "\n".join(
             f"{index}. {criterion}"

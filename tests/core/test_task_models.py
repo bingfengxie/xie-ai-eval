@@ -157,6 +157,16 @@ def test_rubric_attachment_path_validation():
         graders={"items": [{"type": "llm_rubric", "rubric": "Be helpful and concise.", "assertions": ["ok"]}]}
     )
     validate_task(inline, files={})
+    no_rubric = base_task(
+        graders={"items": [{"type": "llm_rubric", "assertions": ["ok"]}]}
+    )
+    ok = validate_task(no_rubric, files={})
+    assert "rubric" not in ok["graders"]["items"][0]
+    with pytest.raises(TasksError):
+        validate_task(
+            base_task(graders={"items": [{"type": "llm_rubric", "rubric": "  ", "assertions": ["ok"]}]}),
+            files={},
+        )
 
 
 def test_scoring_validation():

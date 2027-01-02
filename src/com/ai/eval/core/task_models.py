@@ -134,8 +134,10 @@ def _validate_grader_item(item: Any, index: int) -> dict[str, Any]:
         normalized["required"] = items
     elif grader_type == "llm_rubric":
         rubric = item.get("rubric")
-        if not isinstance(rubric, str) or not rubric.strip():
-            raise ConfigError(f"{label} requires a non-empty rubric")
+        if rubric is not None:
+            if not isinstance(rubric, str) or not rubric.strip():
+                raise ConfigError(f"{label}.rubric must be a non-empty string")
+            normalized["rubric"] = rubric
         assertions = item.get("assertions")
         if not isinstance(assertions, list) or not assertions:
             raise ConfigError(f"{label} requires a non-empty assertions list")
@@ -144,7 +146,6 @@ def _validate_grader_item(item: Any, index: int) -> dict[str, Any]:
             if not isinstance(assertion, str) or not assertion.strip():
                 raise ConfigError(f"{label}.assertions[{aidx}] must be a non-empty string")
             cleaned_assertions.append(assertion)
-        normalized["rubric"] = rubric
         normalized["assertions"] = cleaned_assertions
         for field in ("model", "endpoint", "api_key"):
             value = item.get(field)
@@ -245,8 +246,8 @@ def _validate_files_requirements(item: dict[str, Any], files: dict[str, str]) ->
                     f"deterministic_tests file not found in attachments: {filename}"
                 )
     elif grader_type == "llm_rubric":
-        rubric = item["rubric"]
-        if _looks_like_path(rubric) and rubric not in files:
+        rubric = item.get("rubric")
+        if rubric and _looks_like_path(rubric) and rubric not in files:
             raise ConfigError(f"llm_rubric rubric file not found in attachments: {rubric}")
 
 
