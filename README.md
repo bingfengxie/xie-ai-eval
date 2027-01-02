@@ -10,7 +10,7 @@ xie-ai-eval 是一个面向 AI Agent 的**服务化评测平台**：以单个 Fa
 
 这两点是平台的起点与长期约束：
 
-- **平台定位**：去掉内置 Agent，聚焦 **7 种主流框架 Agent 的自动化评测**。目标框架：**LangChain、LangGraph、Coze、Dify、DeerFlow 2、Pi (OpenClaw)、DeepSeek Harness**。
+- **平台定位**：聚焦 **7 种主流框架 Agent 的自动化评测**。目标框架：**LangChain、LangGraph、Coze、Dify、DeerFlow 2、Pi (OpenClaw)、DeepSeek Harness**。
 - **遵循标准**：全平台遵循标准 **OTel（OpenTelemetry）**，通过 OTLP/HTTP（`/v1/traces`、`/otel/v1/traces`）接收 trace；语义模型采用 AI Agent 领域的 OTel 语义约定 **OpenInference**（span kind：`LLM` / `TOOL` / `RETRIEVER` / `AGENT` / `CHAIN` / `EMBEDDING` / `RERANKER` / `GUARDRAIL` / `EVALUATOR` / `PROMPT`），`Transcript` / `TranscriptStep` 与之对齐。
 
 接入策略：不为每个框架编写专用适配器，只保留两种接入方式——OTLP 直连（Agent 原生/插件上报 OTel trace）与 HTTP API 调用（配合 OTLP 上报 trace）。当前已落地的被测系统接入示例为 act-agent（HTTP 调用 + OTLP 上报）。
