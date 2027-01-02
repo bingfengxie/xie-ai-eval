@@ -5,17 +5,35 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from com.ai.eval.core.db import Database, init_database
-from com.ai.eval.core.settings import Settings
+from com.ai.eval.core.settings import DEFAULT_DATABASE_URL, Settings
 from com.ai.eval.web.app import create_app
 
-TEST_DSN = (
-    os.environ.get("XIE_EVAL_TEST_DATABASE_URL")
-    or os.environ.get("XIE_EVAL_DATABASE_URL")
-    or os.environ.get("DATABASE_URL")
-    or "postgresql://act:act@127.0.0.1:5432/xie_eval"
-)
+
+def _test_dsn() -> str:
+    """Tests always use an isolated ``*_test`` database, never the business DB.
+
+    ``init_database(rebuild=True)`` drops tables, so pointing tests at the
+    default ``xie_eval`` database would wipe user-created data.
+    """
+    explicit = os.environ.get("XIE_EVAL_TEST_DATABASE_URL")
+    if explicit:
+        return explicit
+    base = (
+        os.environ.get("XIE_EVAL_DATABASE_URL")
+        or os.environ.get("DATABASE_URL")
+        or DEFAULT_DATABASE_URL
+    )
+    params = conninfo_to_dict(base)
+    dbname = params.get("dbname") or "xie_eval"
+    if not dbname.endswith("_test"):
+        params["dbname"] = f"{dbname}_test"
+    return make_conninfo(**params)
+
+
+TEST_DSN = _test_dsn()
 
 
 @pytest.fixture(scope="session", autouse=True)

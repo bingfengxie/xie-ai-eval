@@ -16,7 +16,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from ..errors import StoreError
-from .schema import FULL_SCHEMA, drop_tables_sql
+from .schema import FULL_SCHEMA, TABLES, drop_tables_sql
 from .settings import DEFAULT_DATABASE_URL
 
 logger = logging.getLogger(__name__)
@@ -70,9 +70,44 @@ class Database:
         finally:
             conn.close()
 
+    def missing_tables(self) -> list[str]:
+        """Return schema tables that do not exist yet (empty when initialized)."""
+        rows = self.fetchall(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = current_schema() AND table_name = ANY(%s)",
+            (list(TABLES),),
+        )
+        present = {row["table_name"] for row in rows}
+        return [table for table in TABLES if table not in present]
+
+    def is_initialized(self) -> bool:
+        return not self.missing_tables()
+
     def ensure_schema(self) -> None:
+        """Create all tables/triggers/indexes (idempotent DDL, never drops data)."""
         with self.connection() as conn:
             conn.execute(FULL_SCHEMA)
+
+    def ensure_initialized(self, *, allow_init: bool) -> bool:
+        """Initialize the schema only when it is missing.
+
+        Returns ``True`` when DDL actually ran (first start).  Once all tables
+        exist, subsequent starts skip initialization entirely.  When the schema
+        is missing and the user switch ``allow_init`` is off, raise instead of
+        creating tables implicitly.
+        """
+        missing = self.missing_tables()
+        if not missing:
+            return False
+        if not allow_init:
+            raise StoreError(
+                "database schema is not initialized (missing tables: "
+                f"{', '.join(missing)}); set XIE_EVAL_DB_INIT_ENABLED=1 on the "
+                "first start to initialize it, or run `make init-db`"
+            )
+        with self.connection() as conn:
+            conn.execute(FULL_SCHEMA)
+        return True
 
     def rebuild_schema(self) -> None:
         with self.connection() as conn:
@@ -123,7 +158,12 @@ def init_database(dsn: str | None = None, *, rebuild: bool = False) -> str:
     database = Database(dsn)
     if rebuild:
         database.rebuild_schema()
+        logger.info("PostgreSQL schema rebuilt in database %s", dbname)
+    elif database.is_initialized():
+        logger.info(
+            "PostgreSQL schema already initialized in database %s, skipped", dbname
+        )
     else:
         database.ensure_schema()
-    logger.info("PostgreSQL schema ready in database %s", dbname)
+        logger.info("PostgreSQL schema initialized in database %s", dbname)
     return dbname

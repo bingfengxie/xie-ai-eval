@@ -1,0 +1,120 @@
+[
+  {
+    "id": "demo-full-graders-001",
+    "kinds": ["capability", "regression"],
+    "input": "请新建大活动「中秋节16」（活动类型：2（折扣），开始时间：2027-01-01T12:00，结束时间：2027-02-15T23:59，活动人群：ALL（所有用户），预算：1000 元），并创建以下 2 条商品活动：\n- POI 10002 / SKU 2222 / UPC yyyy / 商品优惠 {\"price\":0.7}（7 折）\n- POI 10001 / SKU 1111 / UPC xxxx / 商品优惠 {\"price\":0.7}（7 折）\n完成后以 JSON 格式返回创建结果。",
+    "confirmation": ["确认创建", "确认提交"],
+    "graders": {
+      "scoring": {
+        "mode": "hybrid",
+        "threshold": 0.8
+      },
+      "items": [
+        {
+          "type": "tool_calls",
+          "weight": 3,
+          "required": [
+            {
+              "tool": "create_big_activity_with_products",
+              "params": {
+                "name": "中秋节16",
+                "type": 2,
+                "budget": ">= 1000",
+                "audience_scope": "ALL"
+              }
+            },
+            {
+              "tool": "query_big_activity",
+              "params": {
+                "name": "中秋.*"
+              }
+            }
+          ]
+        },
+        {
+          "type": "llm_rubric",
+          "weight": 2,
+          "rubric": "prompts/final_answer_quality.md",
+          "assertions": [
+            "回答包含活动名称「中秋节16」",
+            "回答包含两条商品活动的 POI 10002 与 10001",
+            "回答说明商品折扣为 7 折（0.7）"
+          ],
+          "model": "deepseek-flash",
+          "endpoint": "https://api.deepseek.com/v1",
+          "api_key": "${XIE_EVAL_LLM_API_KEY}"
+        },
+        {
+          "type": "response_check",
+          "weight": 2,
+          "checks": [
+            {"path": "$.code", "value": 0},
+            {"path": "$.message", "op": "regex", "value": "ok|success"},
+            {"path": "$.data.activity.id", "op": "exists", "value": true},
+            {"path": "$.data.activity.type", "op": "eq", "value": 2},
+            {"path": "$.data.activity.state", "op": "ne", "value": "deleted"},
+            {"path": "$.data.activity.budget", "op": "gte", "value": 1000},
+            {"path": "$.data.activity.budget", "op": "lte", "value": 1000},
+            {"path": "$.data.activity.budget", "op": "gt", "value": 0},
+            {"path": "$.data.activity.budget", "op": "lt", "value": 99999},
+            {"path": "$.data.activity.audience_scope", "op": "in", "value": ["ALL", "NEW"]},
+            {"path": "$.data.activity.name", "value": "中秋节.*"},
+            {"path": "$.data.products", "op": "contains", "value": [{"poi": 10002}, {"poi": 10001}]},
+            {"path": "$.data.products", "value": [{"poi": 10002}, {"poi": 10001}]},
+            {"path": "$.data.discount", "value": "<= 0.7"}
+          ]
+        },
+        {
+          "type": "state_check",
+          "weight": 2,
+          "sources": [
+            {
+              "source": {
+                "type": "http",
+                "method": "GET",
+                "url": "http://127.0.0.1:8080/api/big-activities/{{task_id}}",
+                "headers": {
+                  "Authorization": "Bearer ${ACT_AGENT_TOKEN:-demo-token}",
+                  "X-Run-Id": "{{run_id}}",
+                  "X-Trial-Id": "{{trial_id}}"
+                },
+                "body": {
+                  "trial_id": "{{trial_id}}",
+                  "trial_index": "{{trial_index}}"
+                },
+                "timeout_s": 10
+              },
+              "checks": [
+                {"path": "$.data.state", "op": "eq", "value": "active"},
+                {"path": "$.data.products", "value": [{"poi": 10002}, {"poi": 10001}]},
+                {"path": "$.data.activity_name", "value": "中秋节16"}
+              ]
+            },
+            {
+              "source": {
+                "type": "db",
+                "dsn": "${ACT_AGENT_DSN:-postgresql://act:act@127.0.0.1:5432/act_agent}",
+                "sql": "SELECT name, state, budget FROM big_activity WHERE trial_id = {{trial_id}} ORDER BY id DESC"
+              },
+              "checks": [
+                {"path": "$.rowcount", "op": "gte", "value": 1},
+                {"path": "$.rows[0].name", "op": "eq", "value": "中秋节16"},
+                {"path": "$.rows[0].budget", "value": ">= 1000"}
+              ]
+            }
+          ]
+        },
+        {
+          "type": "transcript",
+          "weight": 1,
+          "max_turns": 8
+        },
+        {
+          "type": "deterministic_tests",
+          "weight": 3,
+          "required": ["tests/test_demo_answer.py"]
+        }
+      ]
+    }
+  }
+]

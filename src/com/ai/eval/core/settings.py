@@ -30,6 +30,13 @@ def _float_env(name: str, default: float, *, minimum: float = 0.0) -> float:
     return value if value >= minimum else minimum
 
 
+def _bool_env(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    return str(raw).strip().lower() not in {"0", "false", "no", "off"}
+
+
 @dataclass
 class Settings:
     database_url: str = DEFAULT_DATABASE_URL
@@ -44,6 +51,9 @@ class Settings:
     task3_interval_s: float = 60.0
     task4_interval_s: float = 300.0
     scheduler_enabled: bool = True
+    # User switch: allow creating schema on first start.  Default off; once
+    # the tables exist startup never runs DDL again regardless of this flag.
+    db_init_enabled: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -66,8 +76,6 @@ class Settings:
             task2_interval_s=_float_env("XIE_EVAL_TASK2_INTERVAL_S", 300.0, minimum=0.01),
             task3_interval_s=_float_env("XIE_EVAL_TASK3_INTERVAL_S", 60.0, minimum=0.01),
             task4_interval_s=_float_env("XIE_EVAL_TASK4_INTERVAL_S", 300.0, minimum=0.01),
-            scheduler_enabled=os.environ.get("XIE_EVAL_SCHEDULER_ENABLED", "1")
-            .strip()
-            .lower()
-            not in {"0", "false", "no", "off"},
+            scheduler_enabled=_bool_env("XIE_EVAL_SCHEDULER_ENABLED", True),
+            db_init_enabled=_bool_env("XIE_EVAL_DB_INIT_ENABLED", False),
         )

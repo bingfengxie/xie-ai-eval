@@ -40,15 +40,21 @@ uv sync --extra dev
 # 2. 数据库连接（默认 postgresql://act:act@127.0.0.1:5432/xie_eval）
 export XIE_EVAL_DATABASE_URL=postgresql://act:act@127.0.0.1:5432/xie_eval
 
-# 3. 启动服务（单进程，自动建表/触发器、启动 4 个定时任务与调用线程池）
+# 3. 首次初始化数据库（用户显式开关；也可用 XIE_EVAL_DB_INIT_ENABLED=1 首次启动时建表）
+make init-db
+
+# 4. 启动服务（单进程，启动 4 个定时任务与调用线程池）
 uv run uvicorn com.ai.eval.web.app:app --host 127.0.0.1 --port 8000
 
-# 4. 浏览器访问
+# 5. 浏览器访问
 #    http://127.0.0.1:8000/runs
 ```
 
-> 本地开发如需重建 schema（删除并重建 12 张表，不保留数据）：
-> `uv run python -c "from com.ai.eval.core.db import init_database; init_database(rebuild=True)"`
+> 数据库初始化规则：
+> - 仅首次启动（12 张表尚不存在）且用户开关 `XIE_EVAL_DB_INIT_ENABLED=1`（或执行 `make init-db`）时建表；
+> - 表已存在时任何启动都不再执行 DDL，重启不会丢数据；
+> - 未初始化且开关为 `0` 时服务拒绝启动并提示初始化方式；
+> - 本地开发如需重建 schema（删除并重建 12 张表，不保留数据）：`make reset-db`（等价 `init_database(rebuild=True)`）。
 
 ### 环境变量
 
@@ -64,6 +70,7 @@ uv run uvicorn com.ai.eval.web.app:app --host 127.0.0.1 --port 8000
 | `XIE_EVAL_TASK3_INTERVAL_S` | `60` | 定时任务 3 周期 |
 | `XIE_EVAL_TASK4_INTERVAL_S` | `300` | 定时任务 4 周期 |
 | `XIE_EVAL_SCHEDULER_ENABLED` | `1` | 置 `0` 关闭定时任务（测试/调试） |
+| `XIE_EVAL_DB_INIT_ENABLED` | `0` | 数据库初始化开关：仅 schema 尚不存在且置 `1` 时首次启动建表；表已存在时始终跳过初始化 |
 | `XIE_EVAL_LLM_API_KEY` | - | `llm_rubric` 默认 judge API Key（可放 `.env`） |
 | `XIE_EVAL_LOG_LEVEL` / `XIE_EVAL_LOG_DIR` / `XIE_EVAL_LOG_BACKUP_DAYS` | `INFO` / `logs` / `14` | 日志级别 / 目录 / 按天滚动保留天数（最多 14 天） |
 
@@ -120,9 +127,10 @@ uv run uvicorn com.ai.eval.web.app:app --host 127.0.0.1 --port 8000
 `tool_calls.params`、`response_check.checks`、`state_check.checks` 共用 `core/matching.py`：
 简单 JSONPath（`$.a.b[0].c`）+ `{path, value, op?}`；`op` 缺省按 `value` 类型推断（bool 精确相等、数字数值相等、比较符字符串数值比较、其他字符串 `re.fullmatch` 正则、数组无序一一包含、对象递归子集）；显式 op 支持 `eq/ne/gt/gte/lt/lte/regex/contains/exists/in`。
 
-### 示例数据上传（act-agent）
+### 示例数据上传
 
-`scenarios/act_agent/tasks/act_agent_activity_simple_part1.json` 为新 Task JSON 格式示例；`scenarios/act_agent/prompts/final_answer_quality.md` 为对应 rubric 附件。上传时设置附件相对路径为 `prompts/final_answer_quality.md`（可打 zip 或将文件名包含目录一并上传）。
+- `docs/task-demo/`：包含全部 6 种 Grader 完整属性的 Task Demo（`tasks.json` + rubric/测试脚本附件 + 属性参考 `README.md`），手写业务 Task 时可直接参考。
+- `scenarios/act_agent/tasks/act_agent_activity_simple_part1.json` 为 act-agent 业务 Task JSON 示例；`scenarios/act_agent/prompts/final_answer_quality.md` 为对应 rubric 附件。上传时设置附件相对路径为 `prompts/final_answer_quality.md`（可打 zip 或将文件名包含目录一并上传）。
 
 ## 目录结构
 
@@ -148,7 +156,7 @@ src/com/ai/eval/
 uv run python -m pytest -q
 ```
 
-测试覆盖统一值匹配、Task/Scoring 校验、六个 Grader（含 mock judge / HTTP / DB / 子进程脚本）、OTLP 分流与 upsert、act-agent 调用 mock、状态机 4 个定时任务与手动刷新、FastAPI API 与页面冒烟、数据库触发器与唯一约束。PostgreSQL 不可用时数据库相关测试自动 skip；连接串解析顺序：`XIE_EVAL_TEST_DATABASE_URL` > `XIE_EVAL_DATABASE_URL` > `DATABASE_URL` > 默认 `xie_eval`。
+测试覆盖统一值匹配、Task/Scoring 校验、六个 Grader（含 mock judge / HTTP / DB / 子进程脚本）、OTLP 分流与 upsert、act-agent 调用 mock、状态机 4 个定时任务与手动刷新、FastAPI API 与页面冒烟、数据库触发器与唯一约束。PostgreSQL 不可用时数据库相关测试自动 skip；测试使用独立的测试库（不会触碰业务库 `xie_eval`）：连接串解析顺序为 `XIE_EVAL_TEST_DATABASE_URL` > 由 `XIE_EVAL_DATABASE_URL`/`DATABASE_URL`/默认连接串派生的 `<dbname>_test`（即默认 `xie_eval_test`）。
 
 ## 本期范围外
 

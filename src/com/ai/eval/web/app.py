@@ -67,19 +67,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(application: FastAPI):
         logger.info(
             "service starting host=%s port=%s database=%s log_dir=%s "
-            "scheduler_enabled=%s invoke_workers=%d",
+            "scheduler_enabled=%s db_init_enabled=%s invoke_workers=%d",
             settings.host,
             settings.port,
             safe_dsn(settings.database_url),
             log_dir,
             settings.scheduler_enabled,
+            settings.db_init_enabled,
             settings.invoke_workers,
         )
         try:
-            db.ensure_schema()
+            initialized_now = db.ensure_initialized(allow_init=settings.db_init_enabled)
         except Exception:
             alarm("database schema initialization failed", logger=logger, exc_info=True)
             raise
+        if initialized_now:
+            logger.info("database schema initialized on first start")
+        else:
+            logger.info("database schema already initialized, skip initialization")
         invoke_service = InvokeService(db, settings)
         scheduler = Scheduler(db, settings)
         app_state["invoke"] = invoke_service
