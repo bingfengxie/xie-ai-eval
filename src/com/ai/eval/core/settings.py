@@ -72,10 +72,10 @@ class Settings:
             max_body_bytes=_int_env(
                 "XIE_EVAL_MAX_BODY_BYTES", 32 * 1024 * 1024, minimum=1024
             ),
-            task1_interval_s=_float_env("XIE_EVAL_TASK1_INTERVAL_S", 60.0, minimum=0.01),
-            task2_interval_s=_float_env("XIE_EVAL_TASK2_INTERVAL_S", 300.0, minimum=0.01),
-            task3_interval_s=_float_env("XIE_EVAL_TASK3_INTERVAL_S", 60.0, minimum=0.01),
-            task4_interval_s=_float_env("XIE_EVAL_TASK4_INTERVAL_S", 300.0, minimum=0.01),
+            task1_interval_s=_float_env("XIE_EVAL_TASK1_INTERVAL_S", 30.0, minimum=0.01),
+            task2_interval_s=_float_env("XIE_EVAL_TASK2_INTERVAL_S", 120.0, minimum=0.01),
+            task3_interval_s=_float_env("XIE_EVAL_TASK3_INTERVAL_S", 30.0, minimum=0.01),
+            task4_interval_s=_float_env("XIE_EVAL_TASK4_INTERVAL_S", 120.0, minimum=0.01),
             scheduler_enabled=_bool_env("XIE_EVAL_SCHEDULER_ENABLED", True),
             db_init_enabled=_bool_env("XIE_EVAL_DB_INIT_ENABLED", False),
         )
